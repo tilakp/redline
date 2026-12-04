@@ -141,10 +141,8 @@
   <span id="fname"></span><span id="status"></span>
   <span class="grow"></span>
   <span id="words"></span>
-  <button id="commentBtn" title="Comment on selection (⌥⌘M)">Comment</button>
   <button id="trackBtn" title="Track your edits (⇧⌘E)">Track changes</button>
-  <button id="panelBtn">Comments</button>
-  <button id="toggleCommentsBtn" title="Show or hide comments (⌥⌘C)"></button>
+  <button id="panelBtn" title="Show or hide comments (⌥⌘C)">Comments</button>
   <button id="fontBtn">Font</button>
   <button id="themeBtn">Theme</button>
   <button id="fullBtn">Full screen</button>
@@ -719,8 +717,9 @@ function renderPanel() {
 
 function activate(a, on) { a.classList.toggle('active', on); a.item?.classList.toggle('active', on); }
 function flash(a) { activate(a, true); setTimeout(() => activate(a, false), 1500); }
-function showPanel(show) { $('#panel').hidden = !show; document.body.classList.toggle('panel-open', show); }
-$('#panelBtn').onclick = () => showPanel($('#panel').hidden);
+// one setting shows or hides everything about comments: the highlights and the panel
+function showPanel(show) { prefs.hideComments = !show; applyPrefs(); }
+$('#panelBtn').onclick = () => toggleComments();
 editor.addEventListener('mouseover', e => { const a = e.target.closest('mark, .pin'); if (a) activate(a, true); });
 editor.addEventListener('mouseout', e => { const a = e.target.closest('mark, .pin'); if (a) activate(a, false); });
 editor.addEventListener('click', e => {
@@ -785,13 +784,12 @@ function finishComment(ok) {
     r.insertNode(mk);
   }
   changed();
+  if (prefs.hideComments) showPanel(true);
 }
 $('#pop textarea').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finishComment(true); }
   if (e.key === 'Escape') finishComment(false);
 });
-$('#commentBtn').addEventListener('mousedown', e => e.preventDefault()); // keep the selection
-$('#commentBtn').onclick = startComment;
 document.addEventListener('keydown', e => {
   if (e.metaKey && e.altKey && e.code === 'KeyM') { e.preventDefault(); startComment(); }
 });
@@ -876,7 +874,8 @@ function applyPrefs() {
   document.documentElement.dataset.font = prefs.font || 'duo';
   $('#fontBtn').textContent = { duo: 'Duo', serif: 'Serif', sans: 'Sans' }[prefs.font || 'duo'];
   document.body.classList.toggle('hide-comments', !!prefs.hideComments);
-  $('#toggleCommentsBtn').textContent = prefs.hideComments ? 'Show comments' : 'Hide comments';
+  $('#panel').hidden = !!prefs.hideComments;
+  document.body.classList.toggle('panel-open', !prefs.hideComments);
   document.body.classList.toggle('tracking', !!prefs.track);
   $('#trackBtn').textContent = prefs.track ? 'Tracking changes' : 'Track changes';
   localStorage.setItem('prefs', JSON.stringify(prefs));
@@ -884,8 +883,7 @@ function applyPrefs() {
 }
 $('#themeBtn').onclick = () => { prefs.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; applyPrefs(); };
 $('#fontBtn').onclick = () => { const f = ['duo', 'serif', 'sans']; prefs.font = f[(f.indexOf(prefs.font || 'duo') + 1) % 3]; applyPrefs(); };
-const toggleComments = () => { prefs.hideComments = !prefs.hideComments; applyPrefs(); };
-$('#toggleCommentsBtn').onclick = toggleComments;
+const toggleComments = () => showPanel(!!prefs.hideComments);
 document.addEventListener('keydown', e => { if (e.metaKey && e.altKey && e.code === 'KeyC') { e.preventDefault(); toggleComments(); } });
 $('#fullBtn').onclick = () => native ? call('fullscreen') : document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 applyPrefs();

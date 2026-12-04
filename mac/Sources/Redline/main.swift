@@ -164,7 +164,6 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
     @objc func openFile() { js("await pickOpen()") }
     @objc func exportHTML() { js("await exportHtml()") }
     @objc func toggleComments() { js("toggleComments()") }
-    @objc func togglePanel() { js("showPanel($('#panel').hidden)") }
     @objc func toggleTrack() { js("toggleTrack()") }
     @objc func undo() { js("editUndo()") }
     @objc func redo() { js("editRedo()") }
@@ -210,7 +209,6 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             item("Track Changes", #selector(toggleTrack), "e", [.command, .shift]),
         ])
         menu("View", [
-            item("Comments Panel", #selector(togglePanel), "p", [.command, .option]),
             item("Show or Hide Comments", #selector(toggleComments), "c", [.command, .option]),
             .separator(),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
