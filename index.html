@@ -325,15 +325,29 @@ async function writeFile(text) {
   lastKnown = text;
   lastMod = (await handle.getFile()).lastModified;
 }
-async function setBaseline(text) { baseline = text; await kv('base:' + handle.name, text); }
+/* Each file gets an id. Its handle and baseline are stored together, and a file is found
+   with isSameEntry, so two files with the same name never share a baseline or a backup. */
+let rec = null;
+async function fileRecord(h) {
+  const ids = (await kv('files')) || [];
+  for (const id of ids) {
+    const r = await kv('file:' + id);
+    if (r && await r.handle.isSameEntry(h).catch(() => false)) return r;
+  }
+  const r = { id: crypto.randomUUID(), handle: h, baseline: null };
+  try { await kv('file:' + r.id, r); await kv('files', [...ids, r.id]); } catch {} // only real handles can be stored
+  return r;
+}
+async function setBaseline(text) { baseline = text; rec.baseline = text; await kv('file:' + rec.id, rec).catch(() => {}); }
 
 async function openHandle(h, freshBaseline) {
   clearInterval(pollTimer);
   handle = h;
+  rec = await fileRecord(h);
   const f = await h.getFile();
   const text = await f.text();
   lastMod = f.lastModified; lastKnown = text;
-  const stored = freshBaseline !== undefined ? freshBaseline : await kv('base:' + h.name);
+  const stored = freshBaseline !== undefined ? freshBaseline : rec.baseline;
   await setBaseline(stored ?? text);
   $('#empty').hidden = true; $('#wrap').hidden = false; $('#bar').hidden = false;
   $('#fname').textContent = h.name; document.title = h.name + ' · Redline';
@@ -343,7 +357,7 @@ async function openHandle(h, freshBaseline) {
 }
 
 /* ---------- backup of unsaved text in browser storage ---------- */
-const bkKey = () => 'backup:' + handle.name;
+const bkKey = () => 'backup:' + rec.id;
 const getBackup = () => JSON.parse(localStorage.getItem(bkKey()) || 'null');
 function backup() { localStorage.setItem(bkKey(), JSON.stringify({ text: joinDoc(serialize(), resolvedLog), at: Date.now() })); }
 function checkBackup(fileText, msg) {
