@@ -60,6 +60,12 @@
          opacity: .35; transition: opacity .2s; font: 13px -apple-system, sans-serif; color: var(--dim); }
   #bar:hover { opacity: 1; }
   #bar .grow { flex: 1; }
+  #bar > * { white-space: nowrap; }
+  #bar > button { flex-shrink: 0; }
+  #bar #fname, #bar #status { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #bar #fname { flex-shrink: 0; max-width: 220px; }
+  body.native #fullBtn, body.native #compareBtn, body.native #exportBtn, body.native #openBtn { display: none; }  /* in the app menus */
+  body.panel-open .topbar { right: 340px; }
   #status { margin-left: 8px; }
 
   #empty { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center;
@@ -89,10 +95,10 @@
   #panel q { display: block; color: var(--dim); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #panel p { margin: 4px 0 0; white-space: pre-wrap; }
   #panel small { display: block; margin-top: 4px; color: var(--dim); font-size: 11px; }
-  #banner { position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 25; display: flex; gap: 6px; align-items: center;
+  #banner, #missing { position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 25; display: flex; gap: 6px; align-items: center;
             padding: 8px 10px 8px 14px; background: var(--note-bg); border: 1px solid var(--del); border-radius: 8px;
             font: 13px -apple-system, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,.15); }
-  #banner span { margin-right: 6px; }
+  #banner span, #missing span { margin-right: 6px; }
   body.hide-comments .pin { display: none; }
   body.hide-comments mark:not(.active) { background: none; }
   ins.tc, .tcins { color: var(--ins); background: none; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
@@ -117,14 +123,18 @@
   #findbar #findCount { min-width: 64px; text-align: center; }
   body.find-case #findCase { color: var(--accent); }
   #stylewords details { color: var(--dim); } #stylewords details div { max-height: 140px; overflow-y: auto; margin-top: 4px; font-size: 12px; }
-  #compare, #stylewords { position: fixed; z-index: 30; left: 50%; top: 18vh; transform: translateX(-50%); width: min(560px, 90vw);
+  #verList { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; }
+  #verList button { text-align: left; color: var(--fg); padding: 6px 8px; } #verList button small { color: var(--dim); margin-right: 10px; }
+  #ask textarea { height: 90px; }
+  body.asking #askBtn { color: var(--accent); }
+  #compare, #stylewords, #versions, #ask { position: fixed; z-index: 30; left: 50%; top: 18vh; transform: translateX(-50%); width: min(560px, 90vw);
              display: flex; flex-direction: column; gap: 8px; padding: 16px; background: var(--note-bg); border: 1px solid var(--line);
              border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,.25); font: 13px -apple-system, sans-serif; color: var(--fg); }
-  #compare small, #stylewords small { color: var(--dim); }
-  #compare textarea, #stylewords textarea { height: 220px; resize: vertical; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
+  #compare small, #stylewords small, #versions small, #ask small { color: var(--dim); }
+  #compare textarea, #stylewords textarea, #versions textarea, #ask textarea { height: 220px; resize: vertical; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
                       padding: 8px; font: 13px/1.5 var(--font); outline: none; }
-  #compare .row, #stylewords .row { display: flex; gap: 6px; } #compare .grow, #stylewords .grow { flex: 1; }
-  #compare .primary, #stylewords .primary { background: var(--accent); color: #fff; }
+  #compare .row, #stylewords .row, #versions .row, #ask .row { display: flex; gap: 6px; } #compare .grow, #stylewords .grow, #versions .grow, #ask .grow { flex: 1; }
+  #compare .primary, #stylewords .primary, #versions .primary, #ask .primary { background: var(--accent); color: #fff; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -166,6 +176,7 @@
   <span id="fname"></span><span id="status"></span>
   <span class="grow"></span>
   <span id="words"></span>
+  <button id="askBtn" title="Ask Claude to edit this file (⌘K)" hidden>Ask Claude</button>
   <button id="trackBtn" title="Track your edits (⇧⌘E)">Track changes</button>
   <button id="panelBtn" title="Show or hide comments (⌥⌘C)">Comments</button>
   <button id="focusBtn" title="Dim all but the current sentence or paragraph (⌘D)">Focus</button>
@@ -213,6 +224,25 @@
   <textarea placeholder="leverage&#10;-just"></textarea>
   <details><summary>Built-in words (English)</summary><div id="styleBuiltin"></div></details>
   <div class="row"><span class="grow"></span><button id="swCancel">Cancel</button><button id="swSave" class="primary">Save</button></div>
+</div>
+
+<div id="missing" hidden>
+  <span>This file was moved or deleted. Your text is kept here.</span>
+  <button id="missSave" class="primary">Save as…</button>
+</div>
+
+<div id="versions" hidden>
+  <b>Past versions</b>
+  <small>Pick a version to see how it differs from today's text, as tracked changes. Accept all to restore it; Reject all to keep today's text.</small>
+  <div id="verList"></div>
+  <div class="row"><span class="grow"></span><button id="verCancel">Cancel</button></div>
+</div>
+
+<div id="ask" hidden>
+  <b>Ask Claude</b>
+  <small>Claude edits this file, and you review the changes here. Selected text is sent with your request.</small>
+  <textarea placeholder="Make this shorter and friendlier. Address my comments."></textarea>
+  <div class="row"><span class="grow"></span><button id="askCancel">Cancel</button><button id="askGo" class="primary">Ask</button></div>
 </div>
 
 <div id="pop" hidden>
@@ -444,7 +474,8 @@ let opening = Promise.resolve();
 function openHandle(h, freshBaseline) { return opening = opening.catch(() => {}).then(() => openHandleNow(h, freshBaseline)); }
 async function openHandleNow(h, freshBaseline) {
   clearInterval(pollTimer);
-  handle = h;
+  handle = h; setMissing(false);
+  if (h.path) call('opened', { path: h.path });
   rec = await fileRecord(h);
   const f = await h.getFile();
   const text = await f.text();
@@ -498,11 +529,15 @@ async function poll() {
     clearTimeout(saveTimer); dirty = false;
     show(text);
     if (conflict) checkBackup(text, 'The file changed while you were typing. Your version is kept.');
-  } catch (e) { status('Cannot read file: ' + e.message); }
+  } catch (e) {
+    if (native ? !(await call('exists', { path: handle.path }).catch(() => true)) : e.name === 'NotFoundError') return setMissing(true);
+    status('Cannot read file: ' + e.message);
+  }
+  setMissing(false);
 }
 
 async function save() {
-  if (!dirty || mode !== 'write') return;
+  if (!dirty || mode !== 'write' || missing) return;
   if (busy) { clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); return; }
   busy = true;
   try {
@@ -1320,6 +1355,129 @@ document.addEventListener('keydown', e => {
   if (act && handle) { e.preventDefault(); act(); }
 });
 buildStyleRe(); markPrefs();
+
+/* ---------- file moved or deleted: stop saving to it, keep the text, offer Save as ---------- */
+let missing = false;
+function setMissing(on) {
+  if (missing === on) return;
+  missing = on; $('#missing').hidden = !on;
+  if (on) status('File not found');
+}
+$('#missSave').onclick = async () => {
+  try {
+    const h = native ? await pickNative('save', handle.name) : await showSaveFilePicker({ suggestedName: handle.name, types });
+    if (!h) return;
+    const text = joinDoc(serialize(), resolvedLog);
+    const w = await h.createWritable(); await w.write(text); await w.close();
+    dirty = false; await kv('handle', storable(h)); await openHandle(h, text);
+  } catch (e) { if (e.name !== 'AbortError') status(e.message); }
+};
+
+/* ---------- Mac app only: new from clipboard, past versions, Ask Claude ---------- */
+const fileDir = () => handle.path.replace(/\/[^/]+$/, '');
+const git = (...args) => call('git', { dir: fileDir(), args });
+
+async function chooseDraftsFolder() {
+  const dir = await call('folder');
+  if (dir) { prefs.draftsDir = dir; localStorage.setItem('prefs', JSON.stringify(prefs)); }
+  return dir;
+}
+async function newFromClipboard() {
+  if (!native) return status('New from clipboard needs the Mac app.');
+  const clip = await readClipboard();
+  const text = (clip.html && RICH.test(clip.html) && !OURS.test(clip.html) ? htmlToMarkdown(clip.html) : clip.text || '').replace(/\r\n?/g, '\n').trim();
+  if (!text) return status('The clipboard has no text.');
+  const dir = prefs.draftsDir || await chooseDraftsFolder(); if (!dir) return;
+  const words = text.split('\n')[0].replace(/[^\p{L}\p{N}\s-]/gu, ' ').trim().split(/\s+/).slice(0, 6).join('-').toLowerCase() || 'pasted';
+  const base = `${dir}/${new Date().toLocaleDateString('sv')} ${words}`;
+  let path = base + '.md';
+  for (let i = 2; await call('exists', { path }); i++) path = `${base} ${i}.md`;
+  await call('write', { path, text: text + '\n' });
+  await openPath(path);
+  status('New draft from the clipboard');
+}
+
+async function openVersions() {
+  if (!native || !handle?.path) return status('Past versions needs the Mac app.');
+  if (mode !== 'write') return status('Finish the review first.');
+  let log;
+  try { log = await git('log', '--format=%h%x09%ad%x09%s', '--date=format:%Y-%m-%d %H:%M', '-n', '200', '--', handle.name); }
+  catch { return status('No past versions: this folder is not a git repo.'); }
+  const rows = log.split('\n').filter(Boolean).map(l => l.split('\t'));
+  if (!rows.length) return status('No past versions of this file yet.');
+  $('#verList').replaceChildren(...rows.map(([hash, date, subject]) => {
+    const b = el('button'); b.append(el('small', '', date), subject);
+    b.onclick = () => compareWithVersion(hash);
+    return b;
+  }));
+  $('#versions').hidden = false;
+}
+async function compareWithVersion(hash) {
+  $('#versions').hidden = true;
+  if (editor.querySelector('ins.tc, del.tc')) return status('Accept or reject the tracked changes first.');
+  const old = await git('show', `${hash}:./${handle.name}`);
+  applyCompare(splitDoc(old).body);
+  if (editor.querySelector('ins.tc, del.tc')) status('Accept all to restore that version. Reject all to keep today\'s text.');
+}
+$('#verCancel').onclick = () => { $('#versions').hidden = true; editor.focus(); };
+$('#versions').addEventListener('keydown', e => { if (e.key === 'Escape') $('#verCancel').click(); });
+
+const ASK_RULES = `You are editing a Markdown draft that is open in the Redline editor. The file path is given below.
+- Edit only that file, in place, with normal edits. Do not add diff markup: Redline shows your changes to the user, who accepts or rejects each one.
+- Comments use CriticMarkup: {==text==}{>>comment<<} is a comment on "text"; {>>comment<<} alone is a comment at that point. Comments that start with "Claude:" are yours; all others are the user's.
+- To address a comment: change the text as asked, remove the markup (keep "text"), and append one JSON line to the resolved log at the end of the file (create it if missing):
+  <!-- resolved-comments
+  {"quote":"<text>","thread":["<the original comments>","Claude: <what you did>"],"by":"Claude","date":"<today>"}
+  -->
+  Never change or delete existing log lines.
+- If a comment is unclear or needs the user's decision, keep it and add {>>Claude: <question><<} after it.
+- {++new++} and {--old--} are the user's tracked edits. Keep their markup unless the user asks you to apply them.
+- Do not change text outside what the user asked for, unless the user asks for a general edit.
+- Do not run git: Redline commits before and after your edit.
+- When you are done, reply with one or two short sentences that say what you changed.`;
+let asking = false, stopping = false;
+function openAsk() {
+  if (!native || !handle?.path) return status('Ask Claude needs the Mac app.');
+  if (asking) return status('Claude is still working. Press ⌘. to stop.');
+  if (mode !== 'write') return status('Finish the review first.');
+  $('#ask').hidden = false; $('#ask textarea').focus(); $('#ask textarea').select();
+}
+async function askClaude(instruction) {
+  const sel = getSelection(), picked = sel.rangeCount && !sel.isCollapsed && editor.contains(sel.anchorNode) ? sel.toString() : '';
+  const prompt = `File: ${handle.path}\n\n${instruction}` + (picked ? `\n\nThe user selected this text:\n<selection>\n${picked}\n</selection>` : '');
+  const name = handle.name;
+  asking = true; stopping = false; document.body.classList.add('asking'); $('#askBtn').textContent = 'Stop Claude';
+  editor.contentEditable = 'false';
+  status('Claude is working… (⌘. to stop)');
+  try {
+    await flushSave();
+    await git('add', '--', name).then(() => git('commit', '-qm', `you: ${name} before edit`, '--', name)).catch(() => {});
+    const reply = await call('claude', { dir: fileDir(), prompt, system: `${ASK_RULES}\nToday is ${new Date().toLocaleDateString('sv')}.` });
+    await git('commit', '-qm', `claude: ${instruction.split('\n')[0].slice(0, 60)}`, '--', name).catch(() => {});
+    await poll();
+    const msg = reply.trim().replace(/\s+/g, ' ');
+    status(msg.length > 160 ? msg.slice(0, 157) + '…' : msg || 'Claude is done.');
+    $('#status').title = reply.trim();
+  } catch (e) { status(stopping || e.message === 'terminated' ? 'Stopped.' : 'Claude: ' + e.message.trim().slice(0, 160)); }
+  asking = false; document.body.classList.remove('asking'); $('#askBtn').textContent = 'Ask Claude';
+  if (!document.body.classList.contains('preview-final')) editor.contentEditable = 'plaintext-only';
+}
+const stopClaude = () => { if (asking) { stopping = true; call('claudeStop'); } };
+$('#askGo').onclick = () => { const t = $('#ask textarea').value.trim(); if (!t) return; $('#ask').hidden = true; askClaude(t); };
+$('#askCancel').onclick = () => { $('#ask').hidden = true; editor.focus(); };
+$('#ask textarea').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#askGo').click(); }
+  if (e.key === 'Escape') $('#askCancel').click();
+});
+$('#askBtn').addEventListener('mousedown', e => e.preventDefault());  // keep the selection
+$('#askBtn').onclick = () => asking ? stopClaude() : openAsk();
+$('#askBtn').hidden = !native;
+document.body.classList.toggle('native', !!native);
+document.addEventListener('keydown', e => {
+  if (!e.metaKey || e.altKey || e.ctrlKey || e.shiftKey || !handle) return;
+  if (e.code === 'KeyK') { e.preventDefault(); openAsk(); }
+  if (e.code === 'Period' && asking) { e.preventDefault(); stopClaude(); }
+});
 
 /* ---------- export: Markdown to a clean standalone HTML file ---------- */
 function mdToHtml(md) {

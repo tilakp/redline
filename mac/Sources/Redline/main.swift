@@ -61,6 +61,29 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             case "paste":
                 let board = NSPasteboard.general
                 replyHandler(["text": board.string(forType: .string) ?? "", "html": board.string(forType: .html) ?? ""], nil)
+            case "exists":
+                replyHandler(FileManager.default.fileExists(atPath: path), nil)
+            case "opened":
+                NSDocumentController.shared.noteNewRecentDocumentURL(URL(fileURLWithPath: path))
+                replyHandler(true, nil)
+            case "folder":
+                let panel = NSOpenPanel()
+                panel.canChooseDirectories = true
+                panel.canChooseFiles = false
+                panel.canCreateDirectories = true
+                panel.message = "Choose the folder for new drafts"
+                run(panel) { replyHandler($0, nil) }
+            case "git":
+                runProcess("/usr/bin/git", body["args"] as? [String] ?? [], in: body["dir"] as? String ?? "", reply: replyHandler)
+            case "claude":
+                // Claude Code in headless mode: the prompt goes in on stdin; it may only read and edit files
+                let args = ["claude", "-p", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Edit",
+                            "--append-system-prompt", body["system"] as? String ?? ""]
+                claude = runProcess("/usr/bin/env", args, in: body["dir"] as? String ?? "",
+                                    input: body["prompt"] as? String ?? "", reply: replyHandler)
+            case "claudeStop":
+                claude?.terminate()
+                replyHandler(true, nil)
             case "fullscreen":
                 window?.toggleFullScreen(nil)
                 replyHandler(true, nil)
@@ -73,6 +96,38 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
         } catch {
             replyHandler(nil, error.localizedDescription)
         }
+    }
+
+    private var claude: Process?
+
+    /// Runs a program off the main thread and replies with its output, or with its error text if it fails.
+    @discardableResult
+    private func runProcess(_ exe: String, _ args: [String], in dir: String, input: String? = nil,
+                            reply: @escaping @MainActor @Sendable (Any?, String?) -> Void) -> Process {
+        let p = Process(), out = Pipe(), err = Pipe(), inp = Pipe()
+        p.executableURL = URL(fileURLWithPath: exe)
+        p.arguments = args
+        p.currentDirectoryURL = URL(fileURLWithPath: dir)
+        var env = ProcessInfo.processInfo.environment  // apps start with a short PATH: add the usual install places
+        env["PATH"] = "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
+        p.environment = env
+        p.standardOutput = out; p.standardError = err; p.standardInput = inp
+        DispatchQueue.global().async {
+            do { try p.run() } catch {
+                let msg = error.localizedDescription
+                DispatchQueue.main.async { reply(nil, msg) }
+                return
+            }
+            if let input { inp.fileHandleForWriting.write(Data(input.utf8)) }
+            try? inp.fileHandleForWriting.close()
+            let o = out.fileHandleForReading.readDataToEndOfFile(), e = err.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            let signal = p.terminationReason == .uncaughtSignal, ok = !signal && p.terminationStatus == 0
+            let text = String(decoding: o, as: UTF8.self), etext = String(decoding: e, as: UTF8.self)
+            let fail = signal ? "terminated" : (etext.isEmpty ? (text.isEmpty ? "exit \(p.terminationStatus)" : text) : etext)
+            DispatchQueue.main.async { ok ? reply(text, nil) : reply(nil, fail) }
+        }
+        return p
     }
 
     private func run(_ panel: NSSavePanel, done: @escaping (String?) -> Void) {
@@ -88,7 +143,7 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
     }
 }
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSMenuDelegate {
     var window: NSWindow!
     var webView: WKWebView!
     let bridge = Bridge()
@@ -177,6 +232,27 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
     @objc func copyForEmail() { js("await copyForEmail()") }
     @objc func compare() { js("openCompare()") }
     @objc func find() { js("openFind()") }
+    @objc func newFromClipboard() { js("await newFromClipboard()") }
+    @objc func draftsFolder() { js("await chooseDraftsFolder()") }
+    @objc func versions() { js("await openVersions()") }
+    @objc func askClaude() { js("openAsk()") }
+    @objc func stopClaude() { js("stopClaude()") }
+    @objc func openRecent(_ sender: NSMenuItem) { if let url = sender.representedObject as? URL { open(url.path) } }
+    @objc func clearRecent() { NSDocumentController.shared.clearRecentDocuments(nil) }
+
+    /// Open Recent lists the files Redline opened, newest first.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        for url in NSDocumentController.shared.recentDocumentURLs {
+            let i = NSMenuItem(title: url.lastPathComponent, action: #selector(openRecent(_:)), keyEquivalent: "")
+            i.representedObject = url
+            i.toolTip = url.path
+            menu.addItem(i)
+        }
+        if menu.items.isEmpty { menu.addItem(NSMenuItem(title: "No Recent Files", action: nil, keyEquivalent: "")) }
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Clear Menu", action: #selector(clearRecent), keyEquivalent: ""))
+    }
     @objc func pasteEdits() { js("await pasteEdits()") }
     @objc func focusMode() { js("toggleFocus()") }
     @objc func styleCheck() { js("toggleStyle()") }
@@ -201,6 +277,9 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             i.keyEquivalentModifierMask = mods
             return i
         }
+        let recent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
+        recent.submenu = NSMenu(title: "Open Recent")
+        recent.submenu!.delegate = self
         menu("Redline", [
             item("About Redline", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
             .separator(),
@@ -211,12 +290,17 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
         ])
         menu("File", [
             item("New…", #selector(newFile), "n"),
+            item("New from Clipboard", #selector(newFromClipboard), "n", [.command, .shift]),
             item("Open…", #selector(openFile), "o"),
+            recent,
             .separator(),
+            item("Past Versions…", #selector(versions), ""),
             item("Compare with Another Version…", #selector(compare), ""),
             item("Export HTML…", #selector(exportHTML), "e"),
             .separator(),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
+            .separator(),
+            item("Set Drafts Folder…", #selector(draftsFolder), ""),
         ])
         menu("Edit", [
             item("Undo", #selector(undo), "z"),
@@ -233,6 +317,9 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
         ])
         let down = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!)), up = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
         menu("Review", [
+            item("Ask Claude…", #selector(askClaude), "k"),
+            item("Stop Claude", #selector(stopClaude), "."),
+            .separator(),
             item("Track Changes", #selector(toggleTrack), "e", [.command, .shift]),
             .separator(),
             item("Next Change or Comment", #selector(nextChange), down, [.command, .option]),

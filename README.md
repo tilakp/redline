@@ -25,6 +25,10 @@ that you accept or reject one change at a time.
 - **Review with keys.** ⌥⌘↓ and ⌥⌘↑ go to the next or previous change or comment. ⌥⌘A accepts and ⌥⌘R rejects, then moves to the next.
 - **Focus** (⌘D). Dims all but the current sentence or paragraph, and keeps the line in the middle of the screen.
 - **Style check** (⌥⇧⌘D). Strikes through fillers, redundancies and clichés while you write. It runs on your computer and does not change the file. Click ✎ to add your own words.
+- **Ask Claude from the app** (⌘K, Mac app). Type a request ("tighten this", "address my comments"). The app runs [Claude Code](https://claude.com/claude-code) on the open file with your existing login, commits before and after with git, and shows the edits for review. ⌘. stops it.
+- **New from clipboard** (⇧⌘N, Mac app). Makes a new draft in your drafts folder from the copied text, for text that someone sent you.
+- **Past versions** (Mac app). Pick any git round of the file to see it as tracked changes against today's text. Accept all restores it.
+- **Open Recent**, and a warning with **Save as…** when the open file is moved or deleted.
 - **Export HTML.** A clean, standalone page with no comments, ready to share.
 
 ## Start
@@ -76,6 +80,8 @@ Drafts folder: ~/writing
 | ⌥⌘C | Show or hide comments |
 | ⇧⌘E | Track changes on or off |
 | ⇧⌘C | Copy clean text for email |
+| ⌘K / ⌘. | Ask Claude / stop (Mac app) |
+| ⇧⌘N | New from clipboard (Mac app) |
 | ⌥⇧⌘V | Paste edits over the selection |
 | ⌘F | Find and replace |
 | ⌥⌘↓ / ⌥⌘↑ | Next or previous change or comment |
