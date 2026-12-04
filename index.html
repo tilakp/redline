@@ -10,11 +10,13 @@
     --bg: #f7f7f5; --fg: #262626; --dim: #9a9a96; --line: #e4e4e0;
     --accent: #1ba0f2; --hl: #fff1a8; --ins: #1f8f4e; --ins-bg: #dff3e6;
     --del: #c0392b; --del-bg: #fbe3e0; --note-bg: #ffffff;
+    --pos-noun: #b8483c; --pos-verb: #2f6fc4; --pos-adj: #9a6b2f; --pos-adv: #8450b8; --pos-conj: #2e8a55;
     --font: "iA Writer Duo S", "iA Writer Duo V", "iA Writer Duo", ui-monospace, "SF Mono", Menlo, monospace;
     --size: 18px;
   }
   [data-theme="dark"] {
     --bg: #1b1b1b; --fg: #d6d6d2; --dim: #6c6c68; --line: #2e2e2c;
+    --pos-noun: #e8857a; --pos-verb: #79aef2; --pos-adj: #d4a66a; --pos-adv: #b991e8; --pos-conj: #74c995;
     --hl: #5a4d12; --ins: #6fd39a; --ins-bg: #183626; --del: #f08b80; --del-bg: #3d1f1c; --note-bg: #242422;
   }
   [data-font="serif"] { --font: Charter, "Iowan Old Style", Georgia, serif; }
@@ -109,6 +111,11 @@
   #tcpop button { font-size: 12px; padding: 4px 8px; }
   body.preview-final del.tc { display: none; }
   body.preview-final ins.tc { color: inherit; text-decoration: none; }
+  ::highlight(pos-noun) { color: var(--pos-noun); } ::highlight(pos-verb) { color: var(--pos-verb); }
+  ::highlight(pos-adj) { color: var(--pos-adj); } ::highlight(pos-adv) { color: var(--pos-adv); } ::highlight(pos-conj) { color: var(--pos-conj); }
+  #styleGroups { display: flex; flex-wrap: wrap; gap: 4px 14px; } #styleGroups label { white-space: nowrap; }
+  #settings label { display: flex; gap: 8px; align-items: center; padding: 3px 0; } #settings label small { color: var(--dim); }
+  #settings select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; font: 13px -apple-system, sans-serif; }
   ::highlight(dim) { color: color-mix(in srgb, var(--fg) 25%, var(--bg)); }
   ::highlight(style) { text-decoration: line-through; text-decoration-color: var(--dim); }
   ::highlight(find) { background-color: color-mix(in srgb, var(--accent) 22%, transparent); }
@@ -127,14 +134,14 @@
   #verList button { text-align: left; color: var(--fg); padding: 6px 8px; } #verList button small { color: var(--dim); margin-right: 10px; }
   #ask textarea { height: 90px; }
   body.asking #askBtn { color: var(--accent); }
-  #compare, #stylewords, #versions, #ask { position: fixed; z-index: 30; left: 50%; top: 18vh; transform: translateX(-50%); width: min(560px, 90vw);
+  #compare, #stylewords, #versions, #ask, #settings { position: fixed; z-index: 30; left: 50%; top: 18vh; transform: translateX(-50%); width: min(560px, 90vw);
              display: flex; flex-direction: column; gap: 8px; padding: 16px; background: var(--note-bg); border: 1px solid var(--line);
              border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,.25); font: 13px -apple-system, sans-serif; color: var(--fg); }
-  #compare small, #stylewords small, #versions small, #ask small { color: var(--dim); }
+  #compare small, #stylewords small, #versions small, #ask small, #settings small { color: var(--dim); }
   #compare textarea, #stylewords textarea, #versions textarea, #ask textarea { height: 220px; resize: vertical; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
                       padding: 8px; font: 13px/1.5 var(--font); outline: none; }
-  #compare .row, #stylewords .row, #versions .row, #ask .row { display: flex; gap: 6px; } #compare .grow, #stylewords .grow, #versions .grow, #ask .grow { flex: 1; }
-  #compare .primary, #stylewords .primary, #versions .primary, #ask .primary { background: var(--accent); color: #fff; }
+  #compare .row, #stylewords .row, #versions .row, #ask .row, #settings .row { display: flex; gap: 6px; } #compare .grow, #stylewords .grow, #versions .grow, #ask .grow, #settings .grow { flex: 1; }
+  #compare .primary, #stylewords .primary, #versions .primary, #ask .primary, #settings .primary { background: var(--accent); color: #fff; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -221,6 +228,7 @@
 <div id="stylewords" hidden>
   <b>Style check words</b>
   <small>One word or phrase per line. Write <code>-word</code> to stop checking a built-in word.</small>
+  <div id="styleGroups"></div>
   <textarea placeholder="leverage&#10;-just"></textarea>
   <details><summary>Built-in words (English)</summary><div id="styleBuiltin"></div></details>
   <div class="row"><span class="grow"></span><button id="swCancel">Cancel</button><button id="swSave" class="primary">Save</button></div>
@@ -243,6 +251,15 @@
   <small>Claude edits this file, and you review the changes here. Selected text is sent with your request.</small>
   <textarea placeholder="Make this shorter and friendlier. Address my comments."></textarea>
   <div class="row"><span class="grow"></span><button id="askCancel">Cancel</button><button id="askGo" class="primary">Ask</button></div>
+</div>
+
+<div id="settings" hidden>
+  <b>Settings</b>
+  <small>Proofread (⌥⌘P) and Tighten (⌥⌘T) use this model. Its changes come in as tracked changes.</small>
+  <label><input type="radio" name="ai" value="apple"> Apple Intelligence <small id="appleState"></small></label>
+  <label><input type="radio" name="ai" value="ollama"> Ollama <select id="ollamaModel"></select> <small id="ollamaState"></small></label>
+  <label><input type="radio" name="ai" value="claude"> Claude <small>through Claude Code, uses your Claude usage</small></label>
+  <div class="row"><span class="grow"></span><button id="setCancel">Cancel</button><button id="setSave" class="primary">Save</button></div>
 </div>
 
 <div id="pop" hidden>
@@ -1132,7 +1149,7 @@ function paint(name, ranges, priority = 0) {
 }
 function refreshMarks() {
   const map = mode === 'write' && editor.textContent ? textMap() : { text: '', nodes: [] };
-  focusPaint(map); stylePaint(map); if (!$('#findbar').hidden) findRefresh(map);
+  focusPaint(map); stylePaint(map); posPaint(map); if (!$('#findbar').hidden) findRefresh(map);
 }
 
 /* focus mode: dim all but the current sentence or paragraph; the caret line stays in the middle (iA Writer, Ulysses, Bear) */
@@ -1165,13 +1182,19 @@ editor.addEventListener('keyup', e => { if (prefs.focus && e.key.startsWith('Arr
 
 /* style check: strike through fillers, redundancies and clichés while you write, on this computer only (iA Writer Style Check) */
 const STYLE_BUILTIN = {
-  Fillers: 'actually, basically, literally, really, very, quite, rather, somewhat, simply, totally, completely, absolutely, definitely, certainly, extremely, honestly, obviously, clearly, essentially, kind of, sort of, a bit, a little bit, I think that, I believe that, I feel that, it seems that, in order to, the fact that, needless to say, it goes without saying, as a matter of fact, for all intents and purposes',
+  Fillers: 'actually, basically, literally, really, very, quite, rather, somewhat, simply, totally, completely, absolutely, definitely, certainly, extremely, honestly, obviously, clearly, essentially, kind of, sort of, a bit, a little bit, in order to, the fact that, needless to say, it goes without saying, as a matter of fact, for all intents and purposes',
   Redundancies: 'absolutely essential, added bonus, advance planning, advance warning, basic fundamentals, close proximity, collaborate together, completely eliminate, each and every, end result, final outcome, first and foremost, free gift, future plans, join together, merge together, new innovation, past history, plan ahead, reason why, repeat again, revert back, still remains, true facts, unexpected surprise, ATM machine, PIN number, at this point in time, at the present time, due to the fact that, in spite of the fact that, in the event that, for the purpose of, has the ability to, in the near future, with regard to, in terms of, make a decision, take into consideration',
   Clichés: 'at the end of the day, think outside the box, low-hanging fruit, move the needle, circle back, touch base, game changer, paradigm shift, going forward, deep dive, win-win, level the playing field, at this juncture, last but not least, in a nutshell, the bottom line, best of breed, best practices, synergy',
+  'Weasel words': 'many people say, some people say, people say, experts say, experts agree, studies show, research shows, it is said, it is believed, it is thought, it is widely believed, it has been suggested, some would say, critics say, arguably, reportedly, allegedly, so-called, as many as, virtually',
+  Hedges: 'I think, I believe, I feel, I guess, I suppose, it seems, it appears, perhaps, maybe, possibly, probably, fairly, relatively, more or less, to some extent, in a sense, tend to',
 };
+// passive voice: a form of "be", an optional adverb, then a past participle ("was decided", "is being built")
+const PASSIVE = 'Passive voice';
+const passiveRe = /(?<![\p{L}'’])(?:am|is|are|was|were|be|been|being)\s+(?:\p{L}+ly\s+)?(?!(?:indeed|need|speed|seed|feed|proceed|succeed|exceed)(?![\p{L}'’]))(?:\p{L}{2,}ed|written|made|done|given|taken|seen|known|shown|built|sent|found|told|held|kept|left|paid|sold|brought|bought|chosen|driven|forgotten|hidden|led|lost|meant|put|run|set|spent|thrown|understood|won|broken|spoken|begun|drawn|grown|worn|torn)(?![\p{L}'’])/giu;
 let styleRe = null;
 function buildStyleRe() {
-  const words = new Map(Object.values(STYLE_BUILTIN).join(', ').split(/\s*,\s*/).map(w => [w.toLowerCase(), w]));
+  const off = new Set(prefs.styleOff || []);
+  const words = new Map(Object.entries(STYLE_BUILTIN).filter(([g]) => !off.has(g)).flatMap(([, v]) => v.split(/\s*,\s*/)).map(w => [w.toLowerCase(), w]));
   for (const line of (prefs.styleWords || '').split('\n').map(l => l.trim()).filter(Boolean)) {
     if (line.startsWith('-')) words.delete(line.slice(1).trim().toLowerCase()); else words.set(line.toLowerCase(), line);
   }
@@ -1179,20 +1202,28 @@ function buildStyleRe() {
   styleRe = list.length ? new RegExp(`(?<![\\p{L}\\p{N}_'’-])(?:${list.join('|')})(?![\\p{L}\\p{N}_'’-])`, 'giu') : null;
 }
 function stylePaint(map = textMap()) {
-  if (!prefs.style || !styleRe || !map.nodes.length) { paint('style', []); $('#styleBtn').textContent = 'Style check'; return; }
-  const hits = [...map.text.matchAll(styleRe)];
+  if (!prefs.style || !map.nodes.length) { paint('style', []); $('#styleBtn').textContent = 'Style check'; return; }
+  const hits = [...(styleRe ? map.text.matchAll(styleRe) : [])];
+  if (!(prefs.styleOff || []).includes(PASSIVE)) hits.push(...map.text.matchAll(passiveRe));
   paint('style', hits.map(m => mapRange(map, m.index, m.index + m[0].length)), 1);
   $('#styleBtn').textContent = `Style check (${hits.length})`;
 }
 const toggleStyle = () => { prefs.style = !prefs.style; markPrefs(); refreshMarks(); };
 function editStyleWords() {
-  $('#styleBuiltin').replaceChildren(...Object.entries(STYLE_BUILTIN).map(([k, v]) => el('p', '', `${k}: ${v}`)));
+  const off = prefs.styleOff || [];
+  $('#styleGroups').replaceChildren(...[...Object.keys(STYLE_BUILTIN), PASSIVE].map(g => {
+    const l = el('label'), c = el('input'); c.type = 'checkbox'; c.value = g; c.checked = !off.includes(g);
+    l.append(c, ' ' + g); return l;
+  }));
+  $('#styleBuiltin').replaceChildren(...Object.entries(STYLE_BUILTIN).map(([k, v]) => el('p', '', `${k}: ${v}`)),
+    el('p', '', `${PASSIVE}: a form of "be" and a past participle, such as "was decided" or "is being built".`));
   $('#stylewords textarea').value = prefs.styleWords || '';
   $('#stylewords').hidden = false; $('#stylewords textarea').focus();
 }
 $('#swCancel').onclick = () => { $('#stylewords').hidden = true; editor.focus(); };
 $('#swSave').onclick = () => {
   prefs.styleWords = $('#stylewords textarea').value; prefs.style = true;
+  prefs.styleOff = [...$('#styleGroups').querySelectorAll('input:not(:checked)')].map(c => c.value);
   $('#stylewords').hidden = true; buildStyleRe(); markPrefs(); refreshMarks(); editor.focus();
 };
 $('#stylewords').addEventListener('keydown', e => { if (e.key === 'Escape') $('#swCancel').click(); });
@@ -1289,6 +1320,10 @@ async function pasteEdits() {
   try { clip = await readClipboard(); } catch (e) { return status('Could not read the clipboard: ' + e.message); }
   let other = (clip.html && RICH.test(clip.html) && !OURS.test(clip.html) ? htmlToMarkdown(clip.html) : clip.text || '').replace(/\r\n?/g, '\n');
   if (!other.trim()) return status('The clipboard has no text.');
+  applyRevision(r, other, 'Edits shown as tracked changes.', 'No differences.');
+}
+// replaces the range r with another version of its text; only the differences become tracked changes
+function applyRevision(r, other, done, none) {
   pushUndo(); lastUndo = 0;
   const A = '', B = '';  // markers for the selection ends
   const end = r.cloneRange(); end.collapse(false); end.insertNode(document.createTextNode(B));
@@ -1297,9 +1332,9 @@ async function pasteEdits() {
   if (!mine.endsWith('\n')) other = other.replace(/\n+$/, '');
   const result = compareMarkup(mine, other);
   renderEditor(raw.slice(0, i) + result + raw.slice(j + 1));
-  if (result === mine) return status('No differences.');
+  if (result === mine) return status(none);
   changed();
-  status('Edits shown as tracked changes.');
+  status(done);
 }
 
 /* next or previous change or comment; accept or reject and move on (Word, Google Docs) */
@@ -1464,7 +1499,10 @@ async function askClaude(instruction) {
   asking = false; document.body.classList.remove('asking'); $('#askBtn').textContent = 'Ask Claude';
   if (!document.body.classList.contains('preview-final')) editor.contentEditable = 'plaintext-only';
 }
-const stopClaude = () => { if (asking) { stopping = true; call('claudeStop'); } };
+const stopClaude = () => {  // stops Ask Claude or an AI suggestion
+  if (asking) { stopping = true; call('claudeStop'); }
+  if (aiBusy) { aiStopped = true; call('aiStop'); }
+};
 $('#askGo').onclick = () => { const t = $('#ask textarea').value.trim(); if (!t) return; $('#ask').hidden = true; askClaude(t); };
 $('#askCancel').onclick = () => { $('#ask').hidden = true; editor.focus(); };
 $('#ask textarea').addEventListener('keydown', e => {
@@ -1478,8 +1516,95 @@ document.body.classList.toggle('native', !!native);
 document.addEventListener('keydown', e => {
   if (!e.metaKey || e.altKey || e.ctrlKey || e.shiftKey || !handle) return;
   if (e.code === 'KeyK') { e.preventDefault(); openAsk(); }
-  if (e.code === 'Period' && asking) { e.preventDefault(); stopClaude(); }
+  if (e.code === 'Period' && (asking || aiBusy)) { e.preventDefault(); stopClaude(); }
 });
+
+/* ---------- AI suggestions (Mac app): a model returns a revised text; Redline shows the differences as tracked changes ---------- */
+const AI_NAMES = { apple: 'Apple Intelligence', ollama: 'Ollama', claude: 'Claude' };
+const AI_SYSTEM = 'You are a careful copy editor. The user gives you a task and a piece of Markdown text. Return only the revised text: no explanation, no notes, no heading, and no quotes or code fences around it. Keep the line breaks, the Markdown syntax, names, numbers and facts. If nothing needs to change, return the text unchanged.';
+const AI_TASKS = {
+  proofread: { label: 'Proofreading', task: 'Fix spelling, grammar and punctuation mistakes only. Do not change the wording, tone or meaning in any other way.' },
+  tighten: { label: 'Tightening', task: 'Make the text clearer and shorter: remove filler words, weasel words, hedges and redundancies, and use the active voice where it reads better. Keep the meaning and the tone.' },
+};
+let aiBusy = false, aiStopped = false;
+function aiChunks(text, max) {  // groups of whole paragraphs, so a small model gets short pieces
+  const out = []; let cur = '';
+  for (const p of text.split(/(\n{2,})/)) {
+    if (cur.trim() && cur.length + p.length > max && p.trim()) { out.push(cur); cur = ''; }
+    cur += p;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+const cleanReply = s => s.replace(/^\s*```[a-z]*\n([\s\S]*?)\n```\s*$/i, '$1').replace(/^\s*(?:revised text|text)\s*:\s*\n/i, '');
+async function aiSuggest(kind) {
+  if (!native || !handle) return status('AI suggestions need the Mac app.');
+  if (aiBusy || asking) return status('Still working. Press ⌘. to stop.');
+  if (mode !== 'write') return status('Finish the review first.');
+  const sel = getSelection(); let r;
+  const textOf = range => { const div = document.createElement('div'); div.append(range.cloneContents()); return plain(serialize(div)); };
+  let text = '';
+  if (sel.rangeCount && !sel.isCollapsed && editor.contains(sel.anchorNode)) { r = sel.getRangeAt(0).cloneRange(); text = textOf(r); }
+  if (!text.trim()) { r = document.createRange(); r.selectNodeContents(editor); text = textOf(r); }  // nothing selected: the whole text
+  if ([...editor.querySelectorAll('ins.tc, del.tc')].some(e => r.intersectsNode(e))) return status('Accept or reject the tracked changes first.');
+  if (!text.trim()) return status('There is no text to check.');
+  const provider = prefs.aiProvider || 'apple', name = AI_NAMES[provider], t = AI_TASKS[kind];
+  if (provider === 'ollama' && !prefs.ollamaModel) prefs.ollamaModel = (await call('ollamaModels').catch(() => []))[0];
+  const chunks = aiChunks(text, provider === 'apple' ? 1500 : 12000);
+  aiBusy = true; aiStopped = false; editor.contentEditable = 'false';
+  let out = '';
+  try {
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i];
+      if (!c.trim()) { out += c; continue; }
+      status(`${t.label} with ${name}…${chunks.length > 1 ? ` (${i + 1} of ${chunks.length})` : ''} ⌘. stops`);
+      const reply = await call('ai', { provider, model: prefs.ollamaModel || '', dir: fileDir(), system: AI_SYSTEM, prompt: `${t.task}\n\nText:\n${c.trim()}` });
+      if (aiStopped) break;
+      out += c.match(/^\s*/)[0] + cleanReply(reply).trim() + c.match(/\s*$/)[0];
+    }
+  } catch (e) { if (!aiStopped) { endAi(); return status(`${name}: ${String(e.message || e).trim().slice(0, 160)}`); } }
+  endAi();
+  if (aiStopped) return status('Stopped.');
+  applyRevision(r, out, `Suggestions from ${name} shown as tracked changes.`, 'No changes suggested.');
+  const c = document.createRange(); c.setStart(editor, 0); getSelection().removeAllRanges(); getSelection().addRange(c);
+}
+function endAi() { aiBusy = false; if (!document.body.classList.contains('preview-final')) editor.contentEditable = 'plaintext-only'; }
+
+/* settings: which model AI suggestions use */
+async function openSettings() {
+  if (!native) return;
+  $(`#settings input[value="${prefs.aiProvider || 'apple'}"]`).checked = true;
+  $('#appleState').textContent = ''; $('#ollamaState').textContent = 'checking…';
+  $('#settings').hidden = false;
+  call('aiStatus').then(s => { $('#appleState').textContent = s === 'available' ? 'on this Mac' : `not available: ${s}`; });
+  try {
+    const models = await call('ollamaModels');
+    $('#ollamaModel').replaceChildren(...models.map(m => new Option(m, m, false, m === prefs.ollamaModel)));
+    $('#ollamaState').textContent = models.length ? '' : 'no models installed';
+  } catch { $('#ollamaModel').replaceChildren(); $('#ollamaState').textContent = 'not running'; }
+}
+$('#setCancel').onclick = () => { $('#settings').hidden = true; editor.focus(); };
+$('#setSave').onclick = () => {
+  prefs.aiProvider = $('#settings input[name=ai]:checked').value;
+  if ($('#ollamaModel').value) prefs.ollamaModel = $('#ollamaModel').value;
+  markPrefs(); $('#settings').hidden = true; editor.focus();
+  status(`AI suggestions use ${AI_NAMES[prefs.aiProvider]}.`);
+};
+$('#settings').addEventListener('keydown', e => { if (e.key === 'Escape') $('#setCancel').click(); });
+
+/* syntax highlight: color nouns, verbs, adjectives, adverbs and conjunctions (iA Writer), with Apple's NaturalLanguage */
+const POS = ['noun', 'verb', 'adj', 'adv', 'conj'];
+let posTimer = null, posSeq = 0;
+function posPaint(map) {
+  clearTimeout(posTimer);
+  if (!prefs.syntax || !native || !map.nodes.length) { posSeq++; return POS.forEach(p => paint('pos-' + p, [])); }
+  posTimer = setTimeout(async () => {
+    const seq = ++posSeq, m = textMap(), tags = await call('pos', { text: m.text });
+    if (seq !== posSeq) return;  // the text changed meanwhile
+    for (const p of POS) paint('pos-' + p, tags.filter(t => t[2] === p).map(t => mapRange(m, t[0], t[1])), -1);
+  }, 250);
+}
+const toggleSyntax = () => { prefs.syntax = !prefs.syntax; markPrefs(); refreshMarks(); };
 
 /* ---------- export: Markdown to a clean standalone HTML file ---------- */
 function mdToHtml(md) {

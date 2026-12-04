@@ -2,6 +2,10 @@
 // WebKit has no File System Access API, so the page calls the "redline" message handler
 // (see the native bridge in index.html) and this file does the file work.
 import AppKit
+import NaturalLanguage
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 import UniformTypeIdentifiers
 import WebKit
 
@@ -81,6 +85,45 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
                             "--append-system-prompt", body["system"] as? String ?? ""]
                 claude = runProcess("/usr/bin/env", args, in: body["dir"] as? String ?? "",
                                     input: body["prompt"] as? String ?? "", reply: replyHandler)
+            case "ai":
+                let system = body["system"] as? String ?? "", prompt = body["prompt"] as? String ?? ""
+                switch body["provider"] as? String ?? "apple" {
+                case "ollama":
+                    let payload: [String: Any] = ["model": body["model"] as? String ?? "", "stream": false, "think": false,
+                                                  "options": ["temperature": 0.2],
+                                                  "messages": [["role": "system", "content": system], ["role": "user", "content": prompt]]]
+                    ollama("api/chat", payload) { json, error in
+                        if let text = (json?["message"] as? [String: Any])?["content"] as? String { replyHandler(text, nil) }
+                        else { replyHandler(nil, error ?? "No answer from Ollama") }
+                    }
+                case "claude":
+                    aiProc = runProcess("/usr/bin/env", ["claude", "-p", "--append-system-prompt", system],
+                                        in: body["dir"] as? String ?? NSHomeDirectory(), input: prompt, reply: replyHandler)
+                default:
+                    apple(system, prompt, replyHandler)
+                }
+            case "aiStop":
+                aiTask?.cancel(); ollamaTask?.cancel(); aiProc?.terminate()
+                replyHandler(true, nil)
+            case "aiStatus":
+                replyHandler(Self.appleStatus(), nil)
+            case "ollamaModels":
+                ollama("api/tags", nil) { json, error in
+                    if let models = json?["models"] as? [[String: Any]] { replyHandler(models.compactMap { $0["name"] as? String }, nil) }
+                    else { replyHandler(nil, error ?? "Ollama is not running") }
+                }
+            case "pos":  // parts of speech, as [start, end, kind] in UTF-16 offsets (JavaScript string indexes)
+                let text = body["text"] as? String ?? ""
+                let tagger = NLTagger(tagSchemes: [.lexicalClass])
+                tagger.string = text
+                let kinds: [NLTag: String] = [.noun: "noun", .verb: "verb", .adjective: "adj", .adverb: "adv", .conjunction: "conj"]
+                var out: [[Any]] = []
+                tagger.enumerateTags(in: text.startIndex..<text.endIndex, unit: .word, scheme: .lexicalClass,
+                                     options: [.omitWhitespace, .omitPunctuation, .omitOther]) { tag, range in
+                    if let tag, let kind = kinds[tag] { let r = NSRange(range, in: text); out.append([r.location, r.location + r.length, kind]) }
+                    return true
+                }
+                replyHandler(out, nil)
             case "claudeStop":
                 claude?.terminate()
                 replyHandler(true, nil)
@@ -99,6 +142,58 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
     }
 
     private var claude: Process?
+    private var aiProc: Process?
+    private var aiTask: Task<Void, Never>?
+    private var ollamaTask: URLSessionDataTask?
+
+    /// Apple Intelligence: Apple's on-device language model (FoundationModels, macOS 26 and later).
+    private func apple(_ system: String, _ prompt: String, _ reply: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            let model = SystemLanguageModel.default
+            guard case .available = model.availability else { return reply(nil, "Apple Intelligence is not available (\(model.availability)).") }
+            aiTask = Task { @MainActor in
+                do {
+                    let session = LanguageModelSession(instructions: system)
+                    let response = try await session.respond(to: prompt)
+                    reply(response.content, nil)
+                } catch { reply(nil, Task.isCancelled ? "terminated" : error.localizedDescription) }
+            }
+            return
+        }
+        #endif
+        reply(nil, "Apple Intelligence needs macOS 26 or later.")
+    }
+
+    static func appleStatus() -> String {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            let a = SystemLanguageModel.default.availability
+            if case .available = a { return "available" }
+            return "\(a)"
+        }
+        #endif
+        return "needs macOS 26"
+    }
+
+    /// Ollama's local HTTP API. A nil payload is a GET.
+    private func ollama(_ path: String, _ payload: [String: Any]?, done: @escaping @MainActor ([String: Any]?, String?) -> Void) {
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:11434/" + path)!)
+        req.timeoutInterval = 600
+        if let payload {
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        }
+        let task = URLSession.shared.dataTask(with: req) { data, _, error in
+            let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let message = error.map { ($0 as NSError).code == NSURLErrorCancelled ? "terminated" : $0.localizedDescription } ?? (json?["error"] as? String)
+            DispatchQueue.main.async { MainActor.assumeIsolated { message == nil && json != nil ? done(json, nil) : done(nil, message ?? "No answer from Ollama") } }
+        }
+        ollamaTask = task
+        task.resume()
+    }
+
 
     /// Runs a program off the main thread and replies with its output, or with its error text if it fails.
     @discardableResult
@@ -152,6 +247,8 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
     var titleWatch: NSKeyValueObservation?
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        // grammar underlines next to spelling (macOS's own checker); Edit > Spelling and Grammar changes it
+        UserDefaults.standard.register(defaults: ["WebContinuousSpellCheckingEnabled": true, "WebGrammarCheckingEnabled": true])
         let config = WKWebViewConfiguration()
         // test runs get their own empty storage, so they never touch the user's settings or last file
         if ProcessInfo.processInfo.environment["REDLINE_TEST_JS"] != nil { config.websiteDataStore = .nonPersistent() }
@@ -239,6 +336,10 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
     @objc func versions() { js("await openVersions()") }
     @objc func askClaude() { js("openAsk()") }
     @objc func stopClaude() { js("stopClaude()") }
+    @objc func proofread() { js("await aiSuggest('proofread')") }
+    @objc func tighten() { js("await aiSuggest('tighten')") }
+    @objc func settings() { js("openSettings()") }
+    @objc func syntax() { js("toggleSyntax()") }
     @objc func openRecent(_ sender: NSMenuItem) { if let url = sender.representedObject as? URL { open(url.path) } }
     @objc func clearRecent() { NSDocumentController.shared.clearRecentDocuments(nil) }
 
@@ -279,11 +380,23 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             i.keyEquivalentModifierMask = mods
             return i
         }
+        let spelling = NSMenuItem(title: "Spelling and Grammar", action: nil, keyEquivalent: "")
+        spelling.submenu = NSMenu(title: "Spelling and Grammar")
+        for i in [item("Show Spelling and Grammar", NSSelectorFromString("showGuessPanel:"), ":"),
+                  item("Check Document Now", NSSelectorFromString("checkSpelling:"), ";"),
+                  .separator(),
+                  item("Check Spelling While Typing", NSSelectorFromString("toggleContinuousSpellChecking:"), ""),
+                  item("Check Grammar With Spelling", NSSelectorFromString("toggleGrammarChecking:"), ""),
+                  item("Correct Spelling Automatically", NSSelectorFromString("toggleAutomaticSpellingCorrection:"), "")] {
+            spelling.submenu!.addItem(i)
+        }
         let recent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
         recent.submenu = NSMenu(title: "Open Recent")
         recent.submenu!.delegate = self
         menu("Redline", [
             item("About Redline", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+            .separator(),
+            item("Settings…", #selector(settings), ","),
             .separator(),
             item("Hide Redline", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
@@ -316,11 +429,14 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             item("Paste Edits", #selector(pasteEdits), "v", [.command, .option, .shift]),
             .separator(),
             item("Find and Replace…", #selector(find), "f"),
+            spelling,
         ])
         let down = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!)), up = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
         menu("Review", [
             item("Ask Claude…", #selector(askClaude), "k"),
-            item("Stop Claude", #selector(stopClaude), "."),
+            item("Proofread", #selector(proofread), "p", [.command, .option]),
+            item("Tighten", #selector(tighten), "t", [.command, .option]),
+            item("Stop", #selector(stopClaude), "."),
             .separator(),
             item("Track Changes", #selector(toggleTrack), "e", [.command, .shift]),
             .separator(),
@@ -335,6 +451,7 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             item("Focus: Off, Sentence, Paragraph", #selector(focusMode), "d"),
             item("Style Check", #selector(styleCheck), "d", [.command, .option, .shift]),
             item("Style Check Words…", #selector(styleWords), ""),
+            item("Syntax Highlight", #selector(syntax), ""),
             .separator(),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])

@@ -24,7 +24,10 @@ that you accept or reject one change at a time.
 - **Find and replace** (⌘F). With Track changes on, each replacement is a tracked change.
 - **Review with keys.** ⌥⌘↓ and ⌥⌘↑ go to the next or previous change or comment. ⌥⌘A accepts and ⌥⌘R rejects, then moves to the next.
 - **Focus** (⌘D). Dims all but the current sentence or paragraph, and keeps the line in the middle of the screen.
-- **Style check** (⌥⇧⌘D). Strikes through fillers, redundancies and clichés while you write. It runs on your computer and does not change the file. Click ✎ to add your own words.
+- **Style check** (⌥⇧⌘D). Strikes through fillers, redundancies, clichés, weasel words, hedges and passive voice while you write. It runs on your computer and does not change the file. Click ✎ to turn groups on or off and add your own words.
+- **Spelling and grammar** (Mac app). macOS's own checker underlines spelling and grammar mistakes as you type. Edit > Spelling and Grammar changes it.
+- **AI suggestions** (Mac app). **Proofread** (⌥⌘P) fixes spelling, grammar and punctuation. **Tighten** (⌥⌘T) removes fillers, weasel words and hedges. They work on the selection, or on the whole text if nothing is selected. Each change comes in as a tracked change that you accept or reject. **Settings** (⌘,) picks the model: **Apple Intelligence** (on-device, the default), **Ollama** (any local model) or **Claude** (through Claude Code).
+- **Syntax highlight** (Mac app, View menu). Colors nouns, verbs, adjectives, adverbs and conjunctions, like iA Writer, with Apple's on-device language tools.
 - **Ask Claude from the app** (⌘K, Mac app). Type a request ("tighten this", "address my comments"). The app runs [Claude Code](https://claude.com/claude-code) on the open file with your existing login, commits before and after with git, and shows the edits for review. ⌘. stops it.
 - **New from clipboard** (⇧⌘N, Mac app). Makes a new draft in your drafts folder from the copied text, for text that someone sent you.
 - **Past versions** (Mac app). Pick any git round of the file to see it as tracked changes against today's text. Accept all restores it.
@@ -81,6 +84,8 @@ Drafts folder: ~/writing
 | ⇧⌘E | Track changes on or off |
 | ⇧⌘C | Copy clean text for email |
 | ⌘K / ⌘. | Ask Claude / stop (Mac app) |
+| ⌥⌘P / ⌥⌘T | Proofread / Tighten with AI (Mac app) |
+| ⌘, | Settings: which AI model (Mac app) |
 | ⇧⌘N | New from clipboard (Mac app) |
 | ⌥⇧⌘V | Paste edits over the selection |
 | ⌘F | Find and replace |
