@@ -94,6 +94,10 @@
   #panel p { margin: 4px 0 0; white-space: pre-wrap; }
   #panel p.claude::before { content: "Claude"; display: block; font-size: 11px; font-weight: 600; color: var(--accent); }
   #panel small { display: block; margin-top: 4px; color: var(--dim); font-size: 11px; }
+  #banner { position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 25; display: flex; gap: 6px; align-items: center;
+            padding: 8px 10px 8px 14px; background: var(--note-bg); border: 1px solid var(--del); border-radius: 8px;
+            font: 13px -apple-system, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,.15); }
+  #banner span { margin-right: 6px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -131,7 +135,15 @@
   <button id="fontBtn">Font</button>
   <button id="themeBtn">Theme</button>
   <button id="fullBtn">Full screen</button>
+  <button id="exportBtn" title="Save a clean HTML copy (no comments)">Export HTML</button>
   <button id="openBtn">Open…</button>
+</div>
+
+<div id="banner" hidden>
+  <span id="bannermsg"></span>
+  <button id="restoreBtn">Restore mine</button>
+  <button id="copyBtn">Copy mine</button>
+  <button id="discardBtn">Discard</button>
 </div>
 
 <button id="selbtn" hidden>✱ Comment</button>
@@ -148,7 +160,7 @@ const editor = $('#editor'), reviewEl = $('#review'), notesEl = $('#notes'), pag
 
 /* ---------- state ---------- */
 let handle = null, baseline = '', lastKnown = '', lastMod = 0;
-let mode = 'write', segs = [], newlyResolved = 0, dirty = false, busy = false, saveTimer = null, pollTimer = null;
+let edits = 0, mode = 'write', segs = [], newlyResolved = 0, dirty = false, busy = false, saveTimer = null, pollTimer = null;
 
 /* ---------- tiny IndexedDB key/value store ---------- */
 const db = new Promise((ok, fail) => {
@@ -320,8 +332,32 @@ async function openHandle(h, freshBaseline) {
   $('#empty').hidden = true; $('#wrap').hidden = false; $('#bar').hidden = false;
   $('#fname').textContent = h.name; document.title = h.name;
   show(text);
+  checkBackup(text);
   pollTimer = setInterval(poll, 1000);
 }
+
+/* ---------- backup of unsaved text in browser storage ---------- */
+const bkKey = () => 'backup:' + handle.name;
+const getBackup = () => JSON.parse(localStorage.getItem(bkKey()) || 'null');
+function backup() { localStorage.setItem(bkKey(), JSON.stringify({ text: joinDoc(serialize(), resolvedLog), at: Date.now() })); }
+function checkBackup(fileText, msg) {
+  const b = getBackup();
+  if (!b || b.text === fileText) { localStorage.removeItem(bkKey()); $('#banner').hidden = true; return; }
+  $('#bannermsg').textContent = msg || `Unsaved text from ${new Date(b.at).toLocaleString()} was found.`;
+  $('#banner').hidden = false;
+}
+$('#restoreBtn').onclick = async () => {
+  const b = getBackup(); if (!b) return;
+  busy = true;
+  try {
+    await writeFile(b.text); await setBaseline(b.text);
+    localStorage.removeItem(bkKey()); $('#banner').hidden = true;
+    enterWrite(b.text);
+  } catch (e) { status('Restore failed: ' + e.message); }
+  busy = false;
+};
+$('#copyBtn').onclick = async () => { const b = getBackup(); if (b) { await navigator.clipboard.writeText(splitDoc(b.text).body); status('Your version is copied'); } };
+$('#discardBtn').onclick = () => { localStorage.removeItem(bkKey()); $('#banner').hidden = true; };
 
 function show(text) {
   if (text === baseline) enterWrite(text); else enterReview(text);
@@ -336,24 +372,34 @@ async function poll() {
     const text = await f.text();
     if (text === lastKnown) return;
     lastKnown = text;
-    if (dirty) { clearTimeout(saveTimer); dirty = false; status('File changed outside the editor. Your last few keystrokes were not saved.'); }
+    const conflict = dirty;
+    clearTimeout(saveTimer); dirty = false;
     show(text);
+    if (conflict) checkBackup(text, 'The file changed while you were typing. Your version is kept.');
   } catch (e) { status('Cannot read file: ' + e.message); }
 }
 
 async function save() {
-  if (!dirty || busy || mode !== 'write') return;
+  if (!dirty || mode !== 'write') return;
+  if (busy) { clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); return; }
   busy = true;
   try {
     const f = await handle.getFile();
     if (f.lastModified !== lastMod && (await f.text()) !== lastKnown) { busy = false; return poll(); }
-    const text = joinDoc(serialize(), resolvedLog);
+    const v = edits, text = joinDoc(serialize(), resolvedLog);
     await writeFile(text);
     await setBaseline(text);
-    dirty = false; status('Saved');
-  } catch (e) { status('Save failed: ' + e.message); }
+    if (getBackup()?.text === text) localStorage.removeItem(bkKey());
+    if (edits === v) { dirty = false; status('Saved'); }
+    else { clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); } // typed during the save
+  } catch (e) { status('Save failed: ' + e.message + '. Your text is kept as a backup.'); }
   busy = false;
 }
+
+/* save when the tab is hidden or closed, and warn if a save is still pending */
+document.addEventListener('visibilitychange', () => { if (document.hidden && dirty) { clearTimeout(saveTimer); save(); } });
+addEventListener('pagehide', () => { if (dirty) save(); });
+addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ---------- write mode ---------- */
 function enterWrite(text) {
@@ -372,11 +418,12 @@ editor.addEventListener('keydown', e => {
 });
 editor.addEventListener('input', () => {
   if (!editor.querySelector('br.sentinel')) { const b = document.createElement('br'); b.className = 'sentinel'; editor.append(b); }
-  dirty = true; status('Editing…');
+  markDirty(); status('Editing…');
   clearTimeout(saveTimer); saveTimer = setTimeout(save, 500);
   requestAnimationFrame(() => { syncNotes(); updateWords(serialize()); });
 });
-function changed() { dirty = true; clearTimeout(saveTimer); save(); buildNotes(); }
+function markDirty() { dirty = true; edits++; backup(); }
+function changed() { markDirty(); clearTimeout(saveTimer); save(); buildNotes(); }
 
 /* ---------- comments ---------- */
 const anchors = () => [...editor.querySelectorAll('mark, .pin')];
@@ -607,6 +654,82 @@ $('#fontBtn').onclick = () => { const f = ['duo', 'serif', 'sans']; prefs.font =
 $('#fullBtn').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 addEventListener('resize', () => requestAnimationFrame(syncNotes));
 applyPrefs();
+
+/* ---------- export: Markdown to a clean standalone HTML file ---------- */
+function mdToHtml(md) {
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const inline = s => {
+    const code = [];
+    s = esc(s.replace(/`([^`]+)`/g, (m, c) => `\u0000${code.push(c) - 1}\u0000`));
+    s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '<img alt="$1" src="$2">')
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>')
+      .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '<strong>$2</strong>')
+      .replace(/(^|[^\w*])\*(?=\S)([^*]*?\S)\*/g, '$1<em>$2</em>')
+      .replace(/(^|[^\w_])_(?=\S)([^_]*?\S)_(?!\w)/g, '$1<em>$2</em>')
+      .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<del>$1</del>');
+    return s.replace(/\u0000(\d+)\u0000/g, (m, i) => `<code>${esc(code[i])}</code>`);
+  };
+  const lines = md.split('\n'), out = [];
+  const isBlock = l => /^(#{1,6}\s|```|>|\s*([-*+]|\d+[.)])\s|(\*{3,}|-{3,}|_{3,})\s*$)/.test(l);
+  for (let i = 0; i < lines.length;) {
+    const l = lines[i];
+    if (!l.trim()) { i++; continue; }
+    if (l.startsWith('```')) {
+      const body = []; i++;
+      while (i < lines.length && !lines[i].startsWith('```')) body.push(lines[i++]);
+      i++; out.push(`<pre><code>${esc(body.join('\n'))}</code></pre>`); continue;
+    }
+    let m = l.match(/^(#{1,6})\s+(.*?)\s*#*$/);
+    if (m) { out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); i++; continue; }
+    if (/^(\*{3,}|-{3,}|_{3,})\s*$/.test(l)) { out.push('<hr>'); i++; continue; }
+    if (l.startsWith('>')) {
+      const body = [];
+      while (i < lines.length && lines[i].startsWith('>')) body.push(lines[i++].replace(/^>\s?/, ''));
+      out.push(`<blockquote>${mdToHtml(body.join('\n'))}</blockquote>`); continue;
+    }
+    if ((m = l.match(/^\s*([-*+]|\d+[.)])\s+/))) {
+      const tag = /\d/.test(m[1]) ? 'ol' : 'ul', items = [];
+      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) items.push(`<li>${inline(lines[i++].replace(/^\s*([-*+]|\d+[.)])\s+/, ''))}</li>`);
+      out.push(`<${tag}>${items.join('')}</${tag}>`); continue;
+    }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !isBlock(lines[i])) para.push(lines[i++]);
+    out.push(`<p>${inline(para.join('\n'))}</p>`);
+  }
+  return out.join('\n');
+}
+async function exportHtml() {
+  if (!handle) return;
+  const md = plain(mode === 'write' ? serialize() : splitDoc(lastKnown).body);
+  const title = (md.match(/^#\s+(.+)$/m) || [, handle.name.replace(/\.\w+$/, '')])[1].trim();
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title.replace(/</g, '&lt;')}</title>
+<style>
+  body { max-width: 680px; margin: 10vh auto; padding: 0 1.5rem; font: 19px/1.65 Charter, "Iowan Old Style", Georgia, serif; color: #222; background: #fff; }
+  h1, h2, h3, h4 { line-height: 1.25; margin: 2em 0 .6em; } h1 { font-size: 2em; margin-top: 0; }
+  code, pre { font: .85em ui-monospace, Menlo, monospace; background: #f3f3f1; border-radius: 4px; }
+  code { padding: .1em .3em; } pre { padding: 1em; overflow: auto; } pre code { padding: 0; background: none; font-size: 1em; }
+  blockquote { margin: 1.2em 0; padding-left: 1em; border-left: 3px solid #ddd; color: #555; }
+  img { max-width: 100%; } a { color: #1a6fb3; } hr { border: 0; border-top: 1px solid #ddd; margin: 2.5em 0; }
+  @media (prefers-color-scheme: dark) { body { color: #ddd; background: #1b1b1b; } code, pre { background: #2a2a28; } blockquote { color: #aaa; border-color: #444; } a { color: #6cb6ff; } hr { border-color: #444; } }
+</style>
+</head>
+<body>
+${mdToHtml(md)}
+</body>
+</html>
+`;
+  try {
+    const h = await showSaveFilePicker({ suggestedName: handle.name.replace(/\.\w+$/, '') + '.html', types: [{ description: 'HTML', accept: { 'text/html': ['.html'] } }] });
+    const w = await h.createWritable(); await w.write(html); await w.close();
+    status('Exported ' + h.name);
+  } catch (e) { if (e.name !== 'AbortError') status('Export failed: ' + e.message); }
+}
+$('#exportBtn').onclick = exportHtml;
 
 const types = [{ description: 'Markdown', accept: { 'text/markdown': ['.md', '.markdown', '.txt'] } }];
 async function pickOpen() {
