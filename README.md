@@ -18,6 +18,8 @@ that you accept or reject one change at a time.
 - **Track your own edits.** Turn on **Track changes** (⇧⌘E) to copy-edit like in Word: deleted text stays, struck through, and new text is underlined in green. Point to a change to accept or reject it. Claude sees your edits in the file.
 - **Comment history.** Resolved comments are kept in a hidden block at the end of the file, with who resolved them and what was done. **Comments** (⌥⌘C) shows or hides all of it at once (highlights and panel), for a clean page while you write.
 - **Never lose text.** Autosave, save when you leave the tab, a browser backup of unsaved text, and optional git auto-commit every 5 minutes.
+- **Email in and out.** Paste formatted text from Mail, Outlook or Word and it becomes Markdown. **Copy** (⇧⌘C) puts clean rich text on the clipboard, ready for an email.
+- **Compare versions.** Paste or open another version of the text, and its differences show as tracked changes.
 - **Export HTML.** A clean, standalone page with no comments, ready to share.
 
 ## Start
@@ -64,6 +66,7 @@ Drafts folder: ~/writing
 | ⌥⌘M | Comment on the selection |
 | ⌥⌘C | Show or hide comments |
 | ⇧⌘E | Track changes on or off |
+| ⇧⌘C | Copy clean text for email |
 
 ## File format
 

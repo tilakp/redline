@@ -52,6 +52,12 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
                 panel.nameFieldStringValue = name
                 panel.allowedContentTypes = name.hasSuffix(".html") ? [.html] : markdown
                 run(panel) { replyHandler($0, nil) }
+            case "copy":  // rich text for Mail, Outlook, Word, with plain text as fallback
+                let board = NSPasteboard.general
+                board.clearContents()
+                board.setString(body["html"] as? String ?? "", forType: .html)
+                board.setString(body["text"] as? String ?? "", forType: .string)
+                replyHandler(true, nil)
             case "fullscreen":
                 window?.toggleFullScreen(nil)
                 replyHandler(true, nil)
@@ -165,6 +171,8 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
     @objc func exportHTML() { js("await exportHtml()") }
     @objc func toggleComments() { js("toggleComments()") }
     @objc func toggleTrack() { js("toggleTrack()") }
+    @objc func copyForEmail() { js("await copyForEmail()") }
+    @objc func compare() { js("openCompare()") }
     @objc func undo() { js("editUndo()") }
     @objc func redo() { js("editRedo()") }
 
@@ -193,6 +201,7 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             item("New…", #selector(newFile), "n"),
             item("Open…", #selector(openFile), "o"),
             .separator(),
+            item("Compare with Another Version…", #selector(compare), ""),
             item("Export HTML…", #selector(exportHTML), "e"),
             .separator(),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
@@ -205,6 +214,7 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             item("Copy", #selector(NSText.copy(_:)), "c"),
             item("Paste", #selector(NSText.paste(_:)), "v"),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            item("Copy for Email", #selector(copyForEmail), "c", [.command, .shift]),
             .separator(),
             item("Track Changes", #selector(toggleTrack), "e", [.command, .shift]),
         ])

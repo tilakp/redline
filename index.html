@@ -103,6 +103,14 @@
   #tcpop button { font-size: 12px; padding: 4px 8px; }
   body.preview-final del.tc { display: none; }
   body.preview-final ins.tc { color: inherit; text-decoration: none; }
+  #compare { position: fixed; z-index: 30; left: 50%; top: 18vh; transform: translateX(-50%); width: min(560px, 90vw);
+             display: flex; flex-direction: column; gap: 8px; padding: 16px; background: var(--note-bg); border: 1px solid var(--line);
+             border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,.25); font: 13px -apple-system, sans-serif; color: var(--fg); }
+  #compare small { color: var(--dim); }
+  #compare textarea { height: 220px; resize: vertical; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
+                      padding: 8px; font: 13px/1.5 var(--font); outline: none; }
+  #compare .row { display: flex; gap: 6px; } #compare .grow { flex: 1; }
+  #compare .primary { background: var(--accent); color: #fff; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -149,6 +157,8 @@
   <button id="fontBtn">Font</button>
   <button id="themeBtn">Theme</button>
   <button id="fullBtn">Full screen</button>
+  <button id="copyBtn2" title="Copy clean text for email (⇧⌘C)">Copy</button>
+  <button id="compareBtn" title="Show another version's differences as tracked changes">Compare…</button>
   <button id="exportBtn" title="Save a clean HTML copy (no comments)">Export HTML</button>
   <button id="openBtn">Open…</button>
 </div>
@@ -162,6 +172,13 @@
 
 <button id="selbtn" hidden>✱ Comment</button>
 <aside id="panel" hidden><div id="panelList"></div></aside>
+
+<div id="compare" hidden>
+  <b>Compare with another version</b>
+  <small>Paste the other version, or open its file. Its differences show as tracked changes in your document.</small>
+  <textarea placeholder="Paste the other version here"></textarea>
+  <div class="row"><button id="cmpOpen">Open file…</button><span class="grow"></span><button id="cmpCancel">Cancel</button><button id="cmpGo" class="primary">Compare</button></div>
+</div>
 
 <div id="pop" hidden>
   <textarea placeholder="Comment"></textarea>
@@ -899,6 +916,111 @@ const toggleComments = () => showPanel(!!prefs.hideComments);
 document.addEventListener('keydown', e => { if (e.metaKey && e.altKey && e.code === 'KeyC') { e.preventDefault(); toggleComments(); } });
 $('#fullBtn').onclick = () => native ? call('fullscreen') : document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 applyPrefs();
+
+/* ---------- email: rich paste becomes Markdown; Copy gives clean rich text ---------- */
+const RICH = /<(b|strong|i|em|a|h[1-6]|li|blockquote)\b|font-weight:\s*(bold|[6-9]00)|font-style:\s*italic/i;
+const OURS = /class="?tc\b|<mark\b/i;  // copied from Redline itself: plain text is right
+function htmlToMarkdown(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('style, script, head, meta, title, img').forEach(e => e.remove());
+  const wrap = (s, m) => { const t = s.match(/^(\s*)([\s\S]*?)(\s*)$/); return t[2] ? `${t[1]}${m}${t[2]}${m}${t[3]}` : s; };
+  const walk = node => {
+    let out = '';
+    for (const n of node.childNodes) {
+      if (n.nodeType === 3) { out += n.data.replace(/\s+/g, ' '); continue; }
+      if (n.nodeType !== 1) continue;
+      const tag = n.nodeName.toLowerCase(), st = n.getAttribute('style') || '';
+      const inner = () => walk(n);
+      if (/^h[1-6]$/.test(tag)) out += `\n\n${'#'.repeat(+tag[1])} ${inner().trim()}\n\n`;
+      else if (tag === 'p') out += `\n\n${inner().trim()}\n\n`;
+      else if (tag === 'div' || tag === 'tr') out += `\n${inner().trim()}\n`;
+      else if (tag === 'br') out += '\n';
+      else if (tag === 'hr') out += '\n\n---\n\n';
+      else if (tag === 'ul' || tag === 'ol') {
+        let i = 0;
+        out += '\n\n' + [...n.children].filter(c => c.nodeName === 'LI').map(li => `${tag === 'ol' ? `${++i}.` : '-'} ${walk(li).trim()}`).join('\n') + '\n\n';
+      }
+      else if (tag === 'blockquote') out += '\n\n' + inner().trim().split('\n').map(l => '> ' + l).join('\n') + '\n\n';
+      else if (tag === 'pre') out += '\n\n```\n' + n.textContent.replace(/\n$/, '') + '\n```\n\n';
+      else if (tag === 'code') out += '`' + n.textContent + '`';
+      else if (tag === 'a' && /^(https?:|mailto:)/.test(n.getAttribute('href') || '')) out += `[${inner().trim()}](${n.getAttribute('href')})`;
+      else if (tag === 'b' || tag === 'strong' || /font-weight:\s*(bold|[6-9]00)/i.test(st)) out += wrap(inner(), '**');
+      else if (tag === 'i' || tag === 'em' || /font-style:\s*italic/i.test(st)) out += wrap(inner(), '_');
+      else if (tag === 'td' || tag === 'th') out += inner().trim() + ' | ';
+      else out += inner();
+    }
+    return out;
+  };
+  return walk(doc.body).replace(/ \| \n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+const richPaste = e => { const html = e.clipboardData.getData('text/html'); return html && RICH.test(html) && !OURS.test(html) ? htmlToMarkdown(html) : null; };
+editor.addEventListener('paste', e => {
+  const md = richPaste(e); if (md === null) return;
+  e.preventDefault();
+  if (tracking()) { pushUndo(); trackedInsert(md); onEdited(); } else document.execCommand('insertText', false, md);
+});
+
+async function copyForEmail() {
+  const sel = getSelection(), part = mode === 'write' && sel.rangeCount && !sel.isCollapsed && editor.contains(sel.anchorNode);
+  let raw;
+  if (part) { const div = document.createElement('div'); div.append(sel.getRangeAt(0).cloneContents()); raw = serialize(div); }
+  else raw = mode === 'write' ? serialize() : splitDoc(lastKnown).body;
+  const text = plain(raw).trim(), html = mdToHtml(text);
+  try {
+    if (native) await call('copy', { html, text });
+    else await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]);
+    status(part ? 'Selection copied as clean text' : 'Copied as clean text, ready for an email');
+  } catch (e) { status('Copy failed: ' + e.message); }
+}
+$('#copyBtn2').addEventListener('mousedown', e => e.preventDefault());  // keep the selection
+$('#copyBtn2').onclick = copyForEmail;
+
+/* ---------- compare: another version's differences become tracked changes ---------- */
+function compareMarkup(mine, theirs) {
+  const isMark = t => t.startsWith('{>>') || t === '{==' || t === '==}';  // comments stay, outside the deletion
+  let out = '';
+  for (const s of diffSegments(mine, theirs)) {
+    if (s.eq !== undefined) { out += s.eq; continue; }
+    let del = '';
+    for (const t of tokenize(s.del)) {
+      if (isMark(t)) { if (del) out += `{--${del}--}`; del = ''; out += t; } else del += t;
+    }
+    if (del) out += `{--${del}--}`;
+    if (s.ins) out += `{++${s.ins}++}`;
+  }
+  return out;
+}
+function openCompare() {
+  if (!handle) return;
+  if (mode !== 'write') return status('Finish the review first.');
+  if (editor.querySelector('ins.tc, del.tc')) return status('Accept or reject the tracked changes first, then compare.');
+  $('#compare').hidden = false; $('#compare textarea').value = ''; $('#compare textarea').focus();
+}
+function applyCompare(other) {
+  const mine = serialize();
+  other = other.replace(/\r\n?/g, '\n');
+  if (mine.endsWith('\n') && !other.endsWith('\n')) other += '\n';
+  const result = compareMarkup(mine, other);
+  if (result === mine) return status('No differences.');
+  renderEditor(result);
+  changed();
+  status('Differences shown as tracked changes. Reject all to undo.');
+}
+$('#compareBtn').onclick = openCompare;
+$('#cmpCancel').onclick = () => { $('#compare').hidden = true; editor.focus(); };
+$('#cmpGo').onclick = () => { const t = $('#compare textarea').value; if (!t.trim()) return; $('#compare').hidden = true; applyCompare(t); };
+$('#cmpOpen').onclick = async () => {
+  try {
+    const h = native ? await pickNative('open') : (await showOpenFilePicker({ types }))[0];
+    if (h) $('#compare textarea').value = await (await h.getFile()).text();
+  } catch (e) { if (e.name !== 'AbortError') status(e.message); }
+};
+$('#compare textarea').addEventListener('paste', e => {
+  const md = richPaste(e); if (md === null) return;
+  e.preventDefault(); e.target.setRangeText(md, e.target.selectionStart, e.target.selectionEnd, 'end');
+});
+$('#compare').addEventListener('keydown', e => { if (e.key === 'Escape') $('#cmpCancel').click(); });
+document.addEventListener('keydown', e => { if (e.metaKey && e.shiftKey && !e.altKey && e.code === 'KeyC') { e.preventDefault(); copyForEmail(); } });
 
 /* ---------- export: Markdown to a clean standalone HTML file ---------- */
 function mdToHtml(md) {
