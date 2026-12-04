@@ -58,6 +58,9 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
                 board.setString(body["html"] as? String ?? "", forType: .html)
                 board.setString(body["text"] as? String ?? "", forType: .string)
                 replyHandler(true, nil)
+            case "paste":
+                let board = NSPasteboard.general
+                replyHandler(["text": board.string(forType: .string) ?? "", "html": board.string(forType: .html) ?? ""], nil)
             case "fullscreen":
                 window?.toggleFullScreen(nil)
                 replyHandler(true, nil)
@@ -173,6 +176,15 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
     @objc func toggleTrack() { js("toggleTrack()") }
     @objc func copyForEmail() { js("await copyForEmail()") }
     @objc func compare() { js("openCompare()") }
+    @objc func find() { js("openFind()") }
+    @objc func pasteEdits() { js("await pasteEdits()") }
+    @objc func focusMode() { js("toggleFocus()") }
+    @objc func styleCheck() { js("toggleStyle()") }
+    @objc func styleWords() { js("editStyleWords()") }
+    @objc func nextChange() { js("navGo(1)") }
+    @objc func previousChange() { js("navGo(-1)") }
+    @objc func acceptNext() { js("navDecide(true)") }
+    @objc func rejectNext() { js("navDecide(false)") }
     @objc func undo() { js("editUndo()") }
     @objc func redo() { js("editRedo()") }
 
@@ -215,11 +227,25 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             item("Paste", #selector(NSText.paste(_:)), "v"),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
             item("Copy for Email", #selector(copyForEmail), "c", [.command, .shift]),
+            item("Paste Edits", #selector(pasteEdits), "v", [.command, .option, .shift]),
             .separator(),
+            item("Find and Replace…", #selector(find), "f"),
+        ])
+        let down = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!)), up = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
+        menu("Review", [
             item("Track Changes", #selector(toggleTrack), "e", [.command, .shift]),
+            .separator(),
+            item("Next Change or Comment", #selector(nextChange), down, [.command, .option]),
+            item("Previous Change or Comment", #selector(previousChange), up, [.command, .option]),
+            item("Accept and Move to Next", #selector(acceptNext), "a", [.command, .option]),
+            item("Reject and Move to Next", #selector(rejectNext), "r", [.command, .option]),
         ])
         menu("View", [
             item("Show or Hide Comments", #selector(toggleComments), "c", [.command, .option]),
+            .separator(),
+            item("Focus: Off, Sentence, Paragraph", #selector(focusMode), "d"),
+            item("Style Check", #selector(styleCheck), "d", [.command, .option, .shift]),
+            item("Style Check Words…", #selector(styleWords), ""),
             .separator(),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])

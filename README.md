@@ -20,6 +20,11 @@ that you accept or reject one change at a time.
 - **Never lose text.** Autosave, save when you leave the tab, a browser backup of unsaved text, and optional git auto-commit every 5 minutes.
 - **Email in and out.** Paste formatted text from Mail, Outlook or Word and it becomes Markdown. **Copy** (⇧⌘C) puts clean rich text on the clipboard, ready for an email.
 - **Compare versions.** Paste or open another version of the text, and its differences show as tracked changes.
+- **Paste edits.** Select a paragraph and press ⌥⇧⌘V to paste someone's edited version over it. Only the differences show as tracked changes.
+- **Find and replace** (⌘F). With Track changes on, each replacement is a tracked change.
+- **Review with keys.** ⌥⌘↓ and ⌥⌘↑ go to the next or previous change or comment. ⌥⌘A accepts and ⌥⌘R rejects, then moves to the next.
+- **Focus** (⌘D). Dims all but the current sentence or paragraph, and keeps the line in the middle of the screen.
+- **Style check** (⌥⇧⌘D). Strikes through fillers, redundancies and clichés while you write. It runs on your computer and does not change the file. Click ✎ to add your own words.
 - **Export HTML.** A clean, standalone page with no comments, ready to share.
 
 ## Start
@@ -67,6 +72,12 @@ Drafts folder: ~/writing
 | ⌥⌘C | Show or hide comments |
 | ⇧⌘E | Track changes on or off |
 | ⇧⌘C | Copy clean text for email |
+| ⌥⇧⌘V | Paste edits over the selection |
+| ⌘F | Find and replace |
+| ⌥⌘↓ / ⌥⌘↑ | Next or previous change or comment |
+| ⌥⌘A / ⌥⌘R | Accept or reject, then move to the next |
+| ⌘D | Focus: off, sentence, paragraph |
+| ⌥⇧⌘D | Style check |
 
 ## File format
 
