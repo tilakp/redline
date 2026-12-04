@@ -153,6 +153,8 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let config = WKWebViewConfiguration()
+        // test runs get their own empty storage, so they never touch the user's settings or last file
+        if ProcessInfo.processInfo.environment["REDLINE_TEST_JS"] != nil { config.websiteDataStore = .nonPersistent() }
         config.setURLSchemeHandler(PageScheme(), forURLScheme: "redline")
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "redline")
         webView = WKWebView(frame: .zero, configuration: config)

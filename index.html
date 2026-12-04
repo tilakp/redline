@@ -484,6 +484,7 @@ async function openHandleNow(h, freshBaseline) {
   await setBaseline(stored ?? text);
   $('#empty').hidden = true; $('#wrap').hidden = false; $('#bar').hidden = false;
   $('#fname').textContent = h.name; document.title = h.name + ' · Redline';
+  applyPrefs();
   show(text);
   checkBackup(text);
   pollTimer = setInterval(poll, 1000);
@@ -975,8 +976,8 @@ function applyPrefs() {
   document.documentElement.dataset.font = prefs.font || 'duo';
   $('#fontBtn').textContent = { duo: 'Duo', serif: 'Serif', sans: 'Sans' }[prefs.font || 'duo'];
   document.body.classList.toggle('hide-comments', !!prefs.hideComments);
-  $('#panel').hidden = !!prefs.hideComments;
-  document.body.classList.toggle('panel-open', !prefs.hideComments);
+  $('#panel').hidden = !!prefs.hideComments || !handle;  // no panel on the start screen
+  document.body.classList.toggle('panel-open', !prefs.hideComments && !!handle);
   document.body.classList.toggle('tracking', !!prefs.track);
   $('#trackBtn').textContent = prefs.track ? 'Tracking changes' : 'Track changes';
   localStorage.setItem('prefs', JSON.stringify(prefs));
