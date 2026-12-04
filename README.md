@@ -8,7 +8,7 @@ A minimal writing editor (Freewrite / iA Writer style) for drafting with Claude.
   Point to a change to accept or reject it. Click **Done** when finished (undecided changes are accepted).
 - Select text and press **⌥⌘M** (or click **Comment**) to leave a comment for Claude.
   Comments are stored in the file as CriticMarkup: `{==text==}{>>comment<<}`.
-- Select text and click the **✱ Comment** button (or press ⌥⌘M) to comment. **Comments** in the bottom bar lists open and resolved comments.
+- Select text and click the **✱ Comment** button (or press ⌥⌘M) to comment. **Comments** in the bottom bar lists open and resolved comments. **Hide comments** (⌥⌘C) hides notes and highlights while you write.
   Resolved comments are kept in a hidden `<!-- resolved-comments -->` block at the end of the file.
 - **Export HTML** saves a clean copy (no comments) for sharing.
 

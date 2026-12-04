@@ -98,6 +98,8 @@
             padding: 8px 10px 8px 14px; background: var(--note-bg); border: 1px solid var(--del); border-radius: 8px;
             font: 13px -apple-system, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,.15); }
   #banner span { margin-right: 6px; }
+  body.hide-comments #notes, body.hide-comments .pin { display: none; }
+  body.hide-comments mark:not(.active) { background: none; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -132,6 +134,7 @@
   <span id="words"></span>
   <button id="commentBtn" title="Comment on selection (⌥⌘M)">Comment</button>
   <button id="panelBtn">Comments</button>
+  <button id="toggleCommentsBtn" title="Show or hide comments (⌥⌘C)"></button>
   <button id="fontBtn">Font</button>
   <button id="themeBtn">Theme</button>
   <button id="fullBtn">Full screen</button>
@@ -646,11 +649,16 @@ function applyPrefs() {
   document.documentElement.dataset.theme = prefs.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   document.documentElement.dataset.font = prefs.font || 'duo';
   $('#fontBtn').textContent = { duo: 'Duo', serif: 'Serif', sans: 'Sans' }[prefs.font || 'duo'];
+  document.body.classList.toggle('hide-comments', !!prefs.hideComments);
+  $('#toggleCommentsBtn').textContent = prefs.hideComments ? 'Show comments' : 'Hide comments';
   localStorage.setItem('prefs', JSON.stringify(prefs));
   requestAnimationFrame(syncNotes);
 }
 $('#themeBtn').onclick = () => { prefs.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; applyPrefs(); };
 $('#fontBtn').onclick = () => { const f = ['duo', 'serif', 'sans']; prefs.font = f[(f.indexOf(prefs.font || 'duo') + 1) % 3]; applyPrefs(); };
+const toggleComments = () => { prefs.hideComments = !prefs.hideComments; applyPrefs(); };
+$('#toggleCommentsBtn').onclick = toggleComments;
+document.addEventListener('keydown', e => { if (e.metaKey && e.altKey && e.code === 'KeyC') { e.preventDefault(); toggleComments(); } });
 $('#fullBtn').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 addEventListener('resize', () => requestAnimationFrame(syncNotes));
 applyPrefs();
