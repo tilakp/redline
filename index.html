@@ -101,6 +101,8 @@
   body.tracking #trackBtn { color: var(--del); }
   #tcpop { position: absolute; z-index: 20; display: flex; background: var(--note-bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px; }
   #tcpop button { font-size: 12px; padding: 4px 8px; }
+  body.preview-final del.tc { display: none; }
+  body.preview-final ins.tc { color: inherit; text-decoration: none; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -116,6 +118,7 @@
   <b id="tccount"></b>
   <button id="tcAcceptAll">Accept all</button>
   <button id="tcRejectAll">Reject all</button>
+  <button id="tcPreview">Preview final</button>
 </div>
 <div id="tcpop" hidden><button id="tcAccept">✓ Accept</button><button id="tcReject">✕ Reject</button></div>
 
@@ -630,15 +633,24 @@ function updateTcBar() {
   // old and new text side by side count as one change
   const n = mode !== 'write' ? 0 : [...editor.querySelectorAll('ins.tc, del.tc')].filter(e => !(e.nodeName === 'INS' && tcGroup(e).length > 1)).length;
   $('#tcbar').hidden = !n;
+  if (!n && document.body.classList.contains('preview-final')) previewFinal(false);
   $('#tccount').textContent = `${n} tracked change${n === 1 ? '' : 's'}`;
 }
 $('#tcAcceptAll').onclick = () => decide([...editor.querySelectorAll('ins.tc, del.tc')], true);
 $('#tcRejectAll').onclick = () => decide([...editor.querySelectorAll('ins.tc, del.tc')], false);
+/* preview final: read the text as if all changes were accepted; editing pauses meanwhile */
+function previewFinal(on) {
+  document.body.classList.toggle('preview-final', on);
+  editor.contentEditable = on ? 'false' : 'plaintext-only';
+  $('#tcPreview').textContent = on ? 'Show changes' : 'Preview final';
+  if (on) tcPop.hidden = true;
+}
+$('#tcPreview').onclick = () => previewFinal(!document.body.classList.contains('preview-final'));
 
 let tcTarget = null, tcHide = null;
 const tcPop = $('#tcpop');
 editor.addEventListener('mouseover', e => {
-  const t = e.target.closest?.('ins.tc, del.tc'); if (!t) return;
+  const t = e.target.closest?.('ins.tc, del.tc'); if (!t || document.body.classList.contains('preview-final')) return;
   clearTimeout(tcHide); tcTarget = t;
   const b = t.getBoundingClientRect();
   tcPop.style.left = (b.left + scrollX) + 'px'; tcPop.style.top = (b.top + scrollY - 34) + 'px';
