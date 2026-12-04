@@ -97,7 +97,10 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
                         else { replyHandler(nil, error ?? "No answer from Ollama") }
                     }
                 case "claude":
-                    aiProc = runProcess("/usr/bin/env", ["claude", "-p", "--append-system-prompt", system],
+                    // a lean call: no Claude Code prompt, tools, settings, CLAUDE.md or MCP servers (about 800 tokens, not 29,000)
+                    aiProc = runProcess("/usr/bin/env", ["claude", "-p", "--system-prompt", system, "--tools", "", "--strict-mcp-config",
+                                                         "--setting-sources", "", "--no-session-persistence",
+                                                         "--model", body["model"] as? String ?? "sonnet"],
                                         in: body["dir"] as? String ?? NSHomeDirectory(), input: prompt, reply: replyHandler)
                 default:
                     apple(system, prompt, replyHandler)
@@ -219,7 +222,8 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             p.waitUntilExit()
             let signal = p.terminationReason == .uncaughtSignal, ok = !signal && p.terminationStatus == 0
             let text = String(decoding: o, as: UTF8.self), etext = String(decoding: e, as: UTF8.self)
-            let fail = signal ? "terminated" : (etext.isEmpty ? (text.isEmpty ? "exit \(p.terminationStatus)" : text) : etext)
+            // Claude prints its reason (such as a usage limit) on stdout and warnings on stderr; git prints errors on stderr
+            let fail = signal ? "terminated" : (text.isEmpty ? (etext.isEmpty ? "exit \(p.terminationStatus)" : etext) : text)
             DispatchQueue.main.async { ok ? reply(text, nil) : reply(nil, fail) }
         }
         return p

@@ -258,7 +258,8 @@
   <small>Proofread (⌥⌘P) and Tighten (⌥⌘T) use this model. Its changes come in as tracked changes.</small>
   <label><input type="radio" name="ai" value="apple"> Apple Intelligence <small id="appleState"></small></label>
   <label><input type="radio" name="ai" value="ollama"> Ollama <select id="ollamaModel"></select> <small id="ollamaState"></small></label>
-  <label><input type="radio" name="ai" value="claude"> Claude <small>through Claude Code, uses your Claude usage</small></label>
+  <label><input type="radio" name="ai" value="claude"> Claude <select id="claudeModel"><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option><option value="opus">Opus</option></select> <small>about 800 tokens per paragraph</small></label>
+  <small>If Claude fails (usage limit, sign-in, network), Redline uses Ollama if it is running, otherwise Apple Intelligence.</small>
   <div class="row"><span class="grow"></span><button id="setCancel">Cancel</button><button id="setSave" class="primary">Save</button></div>
 </div>
 
@@ -1537,9 +1538,9 @@ function aiChunks(text, max) {  // groups of whole paragraphs, so a small model 
   return out;
 }
 const cleanReply = s => s.replace(/^\s*```[a-z]*\n([\s\S]*?)\n```\s*$/i, '$1').replace(/^\s*(?:revised text|text)\s*:\s*\n/i, '');
-async function aiSuggest(kind) {
+async function aiSuggest(kind, fallbackFrom) {
   if (!native || !handle) return status('AI suggestions need the Mac app.');
-  if (aiBusy || asking) return status('Still working. Press ⌘. to stop.');
+  if ((aiBusy && !fallbackFrom) || asking) return status('Still working. Press ⌘. to stop.');
   if (mode !== 'write') return status('Finish the review first.');
   const sel = getSelection(); let r;
   const textOf = range => { const div = document.createElement('div'); div.append(range.cloneContents()); return plain(serialize(div)); };
@@ -1548,7 +1549,7 @@ async function aiSuggest(kind) {
   if (!text.trim()) { r = document.createRange(); r.selectNodeContents(editor); text = textOf(r); }  // nothing selected: the whole text
   if ([...editor.querySelectorAll('ins.tc, del.tc')].some(e => r.intersectsNode(e))) return status('Accept or reject the tracked changes first.');
   if (!text.trim()) return status('There is no text to check.');
-  const provider = prefs.aiProvider || 'apple', name = AI_NAMES[provider], t = AI_TASKS[kind];
+  const provider = fallbackFrom ? await aiFallback() : prefs.aiProvider || 'claude', name = AI_NAMES[provider], t = AI_TASKS[kind];
   if (provider === 'ollama' && !prefs.ollamaModel) prefs.ollamaModel = (await call('ollamaModels').catch(() => []))[0];
   const chunks = aiChunks(text, provider === 'apple' ? 1500 : 12000);
   aiBusy = true; aiStopped = false; editor.contentEditable = 'false';
@@ -1558,22 +1559,36 @@ async function aiSuggest(kind) {
       const c = chunks[i];
       if (!c.trim()) { out += c; continue; }
       status(`${t.label} with ${name}…${chunks.length > 1 ? ` (${i + 1} of ${chunks.length})` : ''} ⌘. stops`);
-      const reply = await call('ai', { provider, model: prefs.ollamaModel || '', dir: fileDir(), system: AI_SYSTEM, prompt: `${t.task}\n\nText:\n${c.trim()}` });
+      const reply = await call('ai', { provider, model: provider === 'claude' ? prefs.claudeModel || 'sonnet' : prefs.ollamaModel || '', dir: fileDir(), system: AI_SYSTEM, prompt: `${t.task}\n\nText:\n${c.trim()}` });
       if (aiStopped) break;
       out += c.match(/^\s*/)[0] + cleanReply(reply).trim() + c.match(/\s*$/)[0];
     }
-  } catch (e) { if (!aiStopped) { endAi(); return status(`${name}: ${String(e.message || e).trim().slice(0, 160)}`); } }
+  } catch (e) {
+    if (!aiStopped) {
+      const why = String(e.message || e).trim().replace(/\s+/g, ' ').slice(0, 100);
+      if (provider === 'claude') { getSelection().removeAllRanges(); getSelection().addRange(r); return aiSuggest(kind, why); }  // try a local model
+      endAi(); return status(`${name}: ${why}`);
+    }
+  }
   endAi();
   if (aiStopped) return status('Stopped.');
-  applyRevision(r, out, `Suggestions from ${name} shown as tracked changes.`, 'No changes suggested.');
+  applyRevision(r, out, fallbackFrom ? `Claude failed (${fallbackFrom}). Suggestions from ${name} shown as tracked changes.` : `Suggestions from ${name} shown as tracked changes.`, 'No changes suggested.');
   const c = document.createRange(); c.setStart(editor, 0); getSelection().removeAllRanges(); getSelection().addRange(c);
+}
+// when Claude fails: Ollama if it is running, otherwise Apple Intelligence
+async function aiFallback() {
+  const models = await call('ollamaModels').catch(() => []);
+  if (!models.length) return 'apple';
+  if (!models.includes(prefs.ollamaModel)) prefs.ollamaModel = models[0];
+  return 'ollama';
 }
 function endAi() { aiBusy = false; if (!document.body.classList.contains('preview-final')) editor.contentEditable = 'plaintext-only'; }
 
 /* settings: which model AI suggestions use */
 async function openSettings() {
   if (!native) return;
-  $(`#settings input[value="${prefs.aiProvider || 'apple'}"]`).checked = true;
+  $(`#settings input[value="${prefs.aiProvider || 'claude'}"]`).checked = true;
+  $('#claudeModel').value = prefs.claudeModel || 'sonnet';
   $('#appleState').textContent = ''; $('#ollamaState').textContent = 'checking…';
   $('#settings').hidden = false;
   call('aiStatus').then(s => { $('#appleState').textContent = s === 'available' ? 'on this Mac' : `not available: ${s}`; });
@@ -1587,6 +1602,7 @@ $('#setCancel').onclick = () => { $('#settings').hidden = true; editor.focus(); 
 $('#setSave').onclick = () => {
   prefs.aiProvider = $('#settings input[name=ai]:checked').value;
   if ($('#ollamaModel').value) prefs.ollamaModel = $('#ollamaModel').value;
+  prefs.claudeModel = $('#claudeModel').value;
   markPrefs(); $('#settings').hidden = true; editor.focus();
   status(`AI suggestions use ${AI_NAMES[prefs.aiProvider]}.`);
 };
