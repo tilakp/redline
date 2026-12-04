@@ -1,17 +1,20 @@
-# Local editor: how Claude works here
+# Redline: how Claude works here
 
-The user writes drafts in `editor.html` (open in Chrome). Drafts are Markdown files in `drafts/`.
+The user writes drafts in Redline (`index.html`, open in Chrome). Drafts are Markdown files in the user's drafts folder,
+which is its own git repo. `CLAUDE.local.md` gives its path. If that file is missing, ask the user where their drafts are.
 The editor watches the open file. When Claude changes it, the editor shows a word diff and the user accepts or rejects each change.
 
 ## Editing a draft
 
+Run git in the drafts folder (`git -C <drafts folder> ...`), not in this repo.
+
 1. Before editing, commit the user's current text:
-   `git add -A && git commit -m "you: <file> before edit"` (skip if nothing changed).
+   `git -C <drafts> add -A && git -C <drafts> commit -m "you: <file> before edit"` (skip if nothing changed).
 2. Edit the file in place with normal edits. Do not add diff markup. The editor computes the diff.
-3. After editing, commit: `git commit -am "claude: <short summary>"`.
+3. After editing, commit: `git -C <drafts> commit -am "claude: <short summary>"`.
 4. Tell the user in one or two lines what changed. They review in the editor.
 
-The user's accept/reject result is written to the file. The next step-1 commit records it.
+The user's accept/reject result is written to the file. The next step-1 commit (or the 5-minute auto-commit) records it.
 To undo a round: `git log --oneline -- <file>`, then `git checkout <commit> -- <file>`.
 
 ## Comments (CriticMarkup)

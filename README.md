@@ -1,23 +1,75 @@
-# Local editor
+<p align="center"><img src="icon.svg" width="96" alt="Redline icon"></p>
+<h1 align="center">Redline</h1>
+<p align="center">A quiet writing editor for drafting with Claude.<br>You write. Claude edits. You see every change and decide.</p>
 
-A minimal writing editor (Freewrite / iA Writer style) for drafting with Claude.
+![Writing with comments for Claude](docs/write.jpg)
 
-- Open `editor.html` in Chrome. Click **Open file…** and pick a Markdown file in `drafts/`.
-- Write. The editor saves automatically.
-- Ask Claude to edit the file. The editor shows Claude's changes: green is added, red is removed.
-  Point to a change to accept or reject it. Click **Done** when finished (undecided changes are accepted).
-- Select text and press **⌥⌘M** (or click **Comment**) to leave a comment for Claude.
-  Comments are stored in the file as CriticMarkup: `{==text==}{>>comment<<}`.
-- Select text and click the **✱ Comment** button (or press ⌥⌘M) to comment. **Comments** in the bottom bar lists open and resolved comments. **Hide comments** (⌥⌘C) hides notes and highlights while you write.
-  Resolved comments are kept in a hidden `<!-- resolved-comments -->` block at the end of the file.
-- **Export HTML** saves a clean copy (no comments) for sharing.
+Redline is one HTML file. There is no install, no server and no account. It edits plain Markdown files on your disk,
+so [Claude Code](https://claude.com/claude-code) (or any tool) can edit the same file. When the file changes, Redline shows a word-level diff
+that you accept or reject one change at a time.
 
-## Saving and history
+![Reviewing Claude's edits](docs/review.jpg)
 
-- The editor saves 0.5 s after you stop typing, and at once when you leave the tab. It warns you before closing with unsaved text.
-- A backup of unsaved text is kept in the browser. If a save fails or Claude edits while you type, a bar offers to restore your version.
-- Git: Claude commits before and after each edit round, and `autocommit.sh` commits `drafts/` every 5 minutes (launchd job `local-editor.autocommit`).
-  Stop it: `launchctl bootout gui/$(id -u)/local-editor.autocommit`. Start it: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local-editor.autocommit.plist`.
+## Features
 
-Chrome asks for file permission again when you reopen the editor. Choose "Allow on every visit" to skip this.
-For the iA Writer look, install the free iA Writer Duo font (github.com/iaolo/iA-Fonts). Without it, the editor uses your system monospace font.
+- **Distraction-free writing** in the style of iA Writer and Freewrite: one column, monospace or serif, dark and light themes.
+- **See every edit.** Added text is green, removed text is red. Accept or reject each change, or all of them.
+- **Comments for Claude.** Select words and click **✱ Comment**. Comments are plain [CriticMarkup](https://criticmarkup.com) in the file, so Claude sees them next to the text.
+- **Comment history.** Resolved comments are kept in a hidden block at the end of the file, with who resolved them and what was done. **Hide comments** (⌥⌘C) gives you a clean page while you write.
+- **Never lose text.** Autosave, save when you leave the tab, a browser backup of unsaved text, and optional git auto-commit every 5 minutes.
+- **Export HTML.** A clean, standalone page with no comments, ready to share.
+
+## Start
+
+1. Download `index.html` (or clone this repo) and open it in **Chrome, Edge or Arc**.
+   It uses the File System Access API, which Safari and Firefox do not support.
+2. Click **Open file…** and pick a Markdown file. Try [`examples/welcome.md`](examples/welcome.md).
+   When Chrome asks, choose **Allow on every visit**.
+3. Write. Ask Claude to edit the file. Review the changes in Redline and click **Done**.
+
+For the full iA Writer look, install the free [iA Writer Duo](https://github.com/iaolo/iA-Fonts) font. Without it, Redline uses your system monospace font.
+
+## Working with Claude Code
+
+Run Claude Code in this repo. [`CLAUDE.md`](CLAUDE.md) tells Claude how to work with Redline: edit the file in place,
+address comments and log what was done, and commit before and after each round so you can undo any round with git.
+
+Keep your drafts in a separate folder with its own git repo, and tell Claude where it is in `CLAUDE.local.md` (not committed):
+
+```
+Drafts folder: ~/writing
+```
+
+## Auto-commit (optional, macOS)
+
+```sh
+./autocommit.sh install ~/writing   # commit changes every 5 minutes
+./autocommit.sh uninstall           # stop
+```
+
+## Shortcuts
+
+| Keys | Action |
+|---|---|
+| ⌥⌘M | Comment on the selection |
+| ⌥⌘C | Show or hide comments |
+
+## File format
+
+Redline files are plain Markdown. Comments use CriticMarkup:
+
+```
+The market is {==growing fast==}{>>Need a number.<<}{>>Claude: Added "12% (2026)".<<} this year.
+```
+
+Resolved comments go in an HTML comment at the end of the file, one JSON object per line:
+
+```
+<!-- resolved-comments
+{"quote":"growing fast","thread":["Need a number.","Claude: Added \"12%\"."],"by":"Claude","date":"2026-12-03"}
+-->
+```
+
+## License
+
+[MIT](LICENSE)
