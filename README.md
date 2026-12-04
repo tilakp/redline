@@ -27,6 +27,15 @@ that you accept or reject one change at a time.
    When Chrome asks, choose **Allow on every visit**.
 3. Write. Ask Claude to edit the file. Review the changes in Redline and click **Done**.
 
+### Mac app
+
+Redline also runs as a small native Mac app (about 1 MB, macOS 14 or later). It is the same `index.html` in a WebKit window,
+with native menus (⌘N, ⌘O, ⌘E), and it opens `.md` files from Finder. Build it with the Xcode command line tools:
+
+```sh
+cd mac && ./build_app.sh --install   # builds Redline.app and copies it to /Applications
+```
+
 For the full iA Writer look, install the free [iA Writer Duo](https://github.com/iaolo/iA-Fonts) font. Without it, Redline uses your system monospace font.
 
 ## Working with Claude Code

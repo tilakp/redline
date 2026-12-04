@@ -157,6 +157,23 @@
 const $ = s => document.querySelector(s);
 const editor = $('#editor'), reviewEl = $('#review');
 
+/* ---------- native app bridge: in the Redline Mac app, Swift does file access ---------- */
+const native = window.webkit?.messageHandlers?.redline;
+const call = (op, args = {}) => native.postMessage({ op, ...args });
+function nativeHandle(path) {
+  return {
+    path, name: path.split('/').pop(),
+    getFile: async () => ({ lastModified: await call('stat', { path }), text: () => call('read', { path }) }),
+    createWritable: async () => { let buf = ''; return { write: async t => { buf = t; }, close: () => call('write', { path, text: buf }) }; },
+    isSameEntry: async other => other?.path === path,
+    queryPermission: async () => 'granted', requestPermission: async () => 'granted',
+  };
+}
+const storable = h => h.path ? { path: h.path } : h;  // native handles are stored as their path
+const revive = h => h?.path ? nativeHandle(h.path) : h;
+async function openPath(path) { const h = nativeHandle(path); await kv('handle', storable(h)); await openHandle(h); }
+async function flushSave() { clearTimeout(saveTimer); if (dirty) await save(); }
+
 /* ---------- state ---------- */
 let handle = null, baseline = '', lastKnown = '', lastMod = 0;
 let edits = 0, mode = 'write', segs = [], newlyResolved = 0, dirty = false, busy = false, saveTimer = null, pollTimer = null;
@@ -325,15 +342,18 @@ async function fileRecord(h) {
   const ids = (await kv('files')) || [];
   for (const id of ids) {
     const r = await kv('file:' + id);
-    if (r && await r.handle.isSameEntry(h).catch(() => false)) return r;
+    if (r && await revive(r.handle).isSameEntry(h).catch(() => false)) return r;
   }
-  const r = { id: crypto.randomUUID(), handle: h, baseline: null };
+  const r = { id: crypto.randomUUID(), handle: storable(h), baseline: null };
   try { await kv('file:' + r.id, r); await kv('files', [...ids, r.id]); } catch {} // only real handles can be stored
   return r;
 }
 async function setBaseline(text) { baseline = text; rec.baseline = text; await kv('file:' + rec.id, rec).catch(() => {}); }
 
-async function openHandle(h, freshBaseline) {
+// Opens run one after another: the app can restore the last file and open one from Finder at the same time.
+let opening = Promise.resolve();
+function openHandle(h, freshBaseline) { return opening = opening.catch(() => {}).then(() => openHandleNow(h, freshBaseline)); }
+async function openHandleNow(h, freshBaseline) {
   clearInterval(pollTimer);
   handle = h;
   rec = await fileRecord(h);
@@ -645,13 +665,14 @@ function applyPrefs() {
   document.body.classList.toggle('hide-comments', !!prefs.hideComments);
   $('#toggleCommentsBtn').textContent = prefs.hideComments ? 'Show comments' : 'Hide comments';
   localStorage.setItem('prefs', JSON.stringify(prefs));
+  if (native) call('background', { color: getComputedStyle(document.body).backgroundColor });
 }
 $('#themeBtn').onclick = () => { prefs.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; applyPrefs(); };
 $('#fontBtn').onclick = () => { const f = ['duo', 'serif', 'sans']; prefs.font = f[(f.indexOf(prefs.font || 'duo') + 1) % 3]; applyPrefs(); };
 const toggleComments = () => { prefs.hideComments = !prefs.hideComments; applyPrefs(); };
 $('#toggleCommentsBtn').onclick = toggleComments;
 document.addEventListener('keydown', e => { if (e.metaKey && e.altKey && e.code === 'KeyC') { e.preventDefault(); toggleComments(); } });
-$('#fullBtn').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+$('#fullBtn').onclick = () => native ? call('fullscreen') : document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 applyPrefs();
 
 /* ---------- export: Markdown to a clean standalone HTML file ---------- */
@@ -723,7 +744,9 @@ ${mdToHtml(md)}
 </html>
 `;
   try {
-    const h = await showSaveFilePicker({ suggestedName: handle.name.replace(/\.\w+$/, '') + '.html', types: [{ description: 'HTML', accept: { 'text/html': ['.html'] } }] });
+    const name = handle.name.replace(/\.\w+$/, '') + '.html';
+    const h = native ? await pickNative('save', name) : await showSaveFilePicker({ suggestedName: name, types: [{ description: 'HTML', accept: { 'text/html': ['.html'] } }] });
+    if (!h) return;
     const w = await h.createWritable(); await w.write(html); await w.close();
     status('Exported ' + h.name);
   } catch (e) { if (e.name !== 'AbortError') status('Export failed: ' + e.message); }
@@ -731,24 +754,29 @@ ${mdToHtml(md)}
 $('#exportBtn').onclick = exportHtml;
 
 const types = [{ description: 'Markdown', accept: { 'text/markdown': ['.md', '.markdown', '.txt'] } }];
+async function pickNative(op, name) { const path = await call(op, { name }); return path ? nativeHandle(path) : null; }
 async function pickOpen() {
-  try { const [h] = await showOpenFilePicker({ types }); await kv('handle', h); await openHandle(h); } catch (e) { if (e.name !== 'AbortError') status(e.message); }
+  try {
+    const h = native ? await pickNative('open') : (await showOpenFilePicker({ types }))[0];
+    if (h) { await kv('handle', storable(h)); await openHandle(h); }
+  } catch (e) { if (e.name !== 'AbortError') status(e.message); }
 }
 async function pickNew() {
   try {
-    const h = await showSaveFilePicker({ suggestedName: 'draft.md', types });
+    const h = native ? await pickNative('save', 'draft.md') : await showSaveFilePicker({ suggestedName: 'draft.md', types });
+    if (!h) return;
     const w = await h.createWritable(); await w.write(''); await w.close();
-    await kv('handle', h); await openHandle(h, '');
+    await kv('handle', storable(h)); await openHandle(h, '');
   } catch (e) { if (e.name !== 'AbortError') status(e.message); }
 }
 $('#openBtn').onclick = $('#openBtn2').onclick = pickOpen;
 $('#newBtn2').onclick = pickNew;
 
 (async () => {
-  if (!window.showOpenFilePicker) { $('#emptymsg').textContent = 'This editor needs Chrome, Edge or Arc (File System Access API).'; return; }
-  const h = await kv('handle').catch(() => null);
-  if (!h) return;
-  if (await h.queryPermission({ mode: 'readwrite' }) === 'granted') return openHandle(h);
+  if (!window.showOpenFilePicker && !native) { $('#emptymsg').textContent = 'This editor needs Chrome, Edge or Arc (File System Access API).'; return; }
+  const h = revive(await kv('handle').catch(() => null));
+  if (!h || handle) return; // a file opened from Finder wins
+  if (await h.queryPermission({ mode: 'readwrite' }) === 'granted') return handle || openHandle(h);
   const b = $('#reopenBtn'); b.hidden = false; b.textContent = 'Reopen ' + h.name;
   b.onclick = async () => { if (await h.requestPermission({ mode: 'readwrite' }) === 'granted') openHandle(h); };
 })();
