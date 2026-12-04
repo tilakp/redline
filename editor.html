@@ -252,6 +252,16 @@ function diffSegments(oldText, newText) {
       out.splice(i, 2); i--;
     }
   }
+  // a change of only {== or ==} has no visible text: join it with the nearest change on the same line
+  const unseen = s => s.eq === undefined && !(s.del + s.ins).replace(/\{==|==\}/g, '');
+  for (let i = 0; i < out.length; i++) {
+    if (!unseen(out[i])) continue;
+    const j = out[i + 2] && !out[i + 1].eq.includes('\n') ? i : out[i - 2] && !out[i - 1].eq.includes('\n') ? i - 2 : -1;
+    if (j < 0) continue;
+    const [p, q, r] = out.slice(j, j + 3);
+    out.splice(j, 3, { del: p.del + q.eq + r.del, ins: p.ins + q.eq + r.ins, d: null });
+    i = j - 1;
+  }
   return out;
 }
 
