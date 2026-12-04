@@ -4,7 +4,7 @@
 
 ![Writing with comments for Claude](docs/write.jpg)
 
-Redline is one HTML file. There is no install, no server and no account. It edits plain Markdown files on your disk,
+Redline is a small Mac app (and the same editor as one HTML file for Chrome). There is no server and no account. It edits plain Markdown files on your disk,
 so [Claude Code](https://claude.com/claude-code) (or any tool) can edit the same file. When the file changes, Redline shows a word-level diff
 that you accept or reject one change at a time.
 
@@ -29,20 +29,24 @@ that you accept or reject one change at a time.
 
 ## Start
 
-1. Download `index.html` (or clone this repo) and open it in **Chrome, Edge or Arc**.
-   It uses the File System Access API, which Safari and Firefox do not support.
-2. Click **Open file…** and pick a Markdown file. Try [`examples/welcome.md`](examples/welcome.md).
-   When Chrome asks, choose **Allow on every visit**.
-3. Write. Ask Claude to edit the file. Review the changes in Redline and click **Done**.
+### Mac app (recommended)
 
-### Mac app
-
-Redline also runs as a small native Mac app (about 1 MB, macOS 14 or later). It is the same `index.html` in a WebKit window,
-with native menus (⌘N, ⌘O, ⌘E), and it opens `.md` files from Finder. Build it with the Xcode command line tools:
+The Mac app is the main way to use Redline (about 1 MB, macOS 14 or later). It has native menus, opens `.md` files from Finder,
+and reads the clipboard for **Paste edits** without asking. Build it with the Xcode command line tools:
 
 ```sh
-cd mac && ./build_app.sh --install   # builds Redline.app and copies it to /Applications
+git clone https://github.com/tilakp/redline && cd redline/mac
+./build_app.sh --install   # builds Redline.app and copies it to /Applications
 ```
+
+Then open a Markdown file (try [`examples/welcome.md`](examples/welcome.md)), write, ask Claude to edit the file,
+and review the changes in Redline.
+
+### In a browser (no install)
+
+The app is a window around `index.html`, so the same editor also runs in **Chrome, Edge or Arc** on any system.
+Open `index.html`, click **Open file…**, and choose **Allow on every visit** when the browser asks.
+Safari and Firefox do not support the File System Access API that it needs.
 
 For the full iA Writer look, install the free [iA Writer Duo](https://github.com/iaolo/iA-Fonts) font. Without it, Redline uses your system monospace font.
 
