@@ -165,6 +165,9 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
     @objc func exportHTML() { js("await exportHtml()") }
     @objc func toggleComments() { js("toggleComments()") }
     @objc func togglePanel() { js("showPanel($('#panel').hidden)") }
+    @objc func toggleTrack() { js("toggleTrack()") }
+    @objc func undo() { js("editUndo()") }
+    @objc func redo() { js("editRedo()") }
 
     private func buildMenu() {
         let main = NSMenu()
@@ -196,13 +199,15 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
         ])
         menu("Edit", [
-            item("Undo", Selector(("undo:")), "z"),
-            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            item("Undo", #selector(undo), "z"),
+            item("Redo", #selector(redo), "z", [.command, .shift]),
             .separator(),
             item("Cut", #selector(NSText.cut(_:)), "x"),
             item("Copy", #selector(NSText.copy(_:)), "c"),
             item("Paste", #selector(NSText.paste(_:)), "v"),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            .separator(),
+            item("Track Changes", #selector(toggleTrack), "e", [.command, .shift]),
         ])
         menu("View", [
             item("Comments Panel", #selector(togglePanel), "p", [.command, .option]),

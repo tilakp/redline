@@ -15,6 +15,7 @@ that you accept or reject one change at a time.
 - **Distraction-free writing** in the style of iA Writer and Freewrite: one column, monospace or serif, dark and light themes.
 - **See every edit.** Added text is green, removed text is red. Accept or reject each change, or all of them.
 - **Comments for Claude.** Select words and click **✱ Comment**. The text shows only a highlight. Click it to open the thread in the side panel, where you reply or resolve. Comments are plain [CriticMarkup](https://criticmarkup.com) in the file, so Claude sees them next to the text.
+- **Track your own edits.** Turn on **Track changes** (⇧⌘E) to copy-edit like in Word: deleted text stays, struck through, and new text is underlined in green. Point to a change to accept or reject it. Claude sees your edits in the file.
 - **Comment history.** Resolved comments are kept in a hidden block at the end of the file, with who resolved them and what was done. **Hide comments** (⌥⌘C) gives you a clean page while you write.
 - **Never lose text.** Autosave, save when you leave the tab, a browser backup of unsaved text, and optional git auto-commit every 5 minutes.
 - **Export HTML.** A clean, standalone page with no comments, ready to share.
@@ -62,6 +63,7 @@ Drafts folder: ~/writing
 |---|---|
 | ⌥⌘M | Comment on the selection |
 | ⌥⌘C | Show or hide comments |
+| ⇧⌘E | Track changes on or off |
 
 ## File format
 
@@ -70,6 +72,8 @@ Redline files are plain Markdown. Comments use CriticMarkup:
 ```
 The market is {==growing fast==}{>>Need a number.<<}{>>Claude: Added "12% (2026)".<<} this year.
 ```
+
+Tracked changes also use CriticMarkup: `{--old--}{++new++}`.
 
 Resolved comments go in an HTML comment at the end of the file, one JSON object per line:
 

@@ -32,3 +32,10 @@ To undo a round: `git log --oneline -- <file>`, then `git checkout <commit> -- <
   One JSON object per line, appended at the end. `thread` is the original comments plus one `Claude: ` line that says what was done. Never delete or change existing log lines.
 - If a comment is unclear or needs the user's decision, keep it and add a reply `{>>Claude: ...<<}` after it. Do not log it.
 - Do not change text outside what the user asked for, unless the user asks for a general edit.
+
+## Tracked changes (the user's copy edits)
+
+- `{--old--}{++new++}` is a replacement, `{--old--}` a deletion, `{++new++}` an insertion. The user made these in copy-edit mode.
+- They show how the user wants the text. Use them to learn the user's style, but do not accept or reject them unless asked.
+- "Apply my edits" or "accept my changes": remove each `{--...--}` with its text, and keep the text of each `{++...++}` without the markup.
+- When you edit near tracked changes, keep their markup intact.
