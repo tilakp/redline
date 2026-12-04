@@ -14,7 +14,7 @@ that you accept or reject one change at a time.
 
 - **Distraction-free writing** in the style of iA Writer and Freewrite: one column, monospace or serif, dark and light themes.
 - **See every edit.** Added text is green, removed text is red. Accept or reject each change, or all of them.
-- **Comments for Claude.** Select words and click **✱ Comment**. Comments are plain [CriticMarkup](https://criticmarkup.com) in the file, so Claude sees them next to the text.
+- **Comments for Claude.** Select words and click **✱ Comment**. The text shows only a highlight. Click it to open the thread in the side panel, where you reply or resolve. Comments are plain [CriticMarkup](https://criticmarkup.com) in the file, so Claude sees them next to the text.
 - **Comment history.** Resolved comments are kept in a hidden block at the end of the file, with who resolved them and what was done. **Hide comments** (⌥⌘C) gives you a clean page while you write.
 - **Never lose text.** Autosave, save when you leave the tab, a browser backup of unsaved text, and optional git auto-commit every 5 minutes.
 - **Export HTML.** A clean, standalone page with no comments, ready to share.

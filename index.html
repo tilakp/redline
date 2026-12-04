@@ -30,22 +30,11 @@
   .wrap { display: flex; justify-content: center; padding: 14vh 2rem 40vh; }
   #page { width: min(680px, 100%); position: relative; }
   #editor, #review { outline: none; white-space: pre-wrap; word-wrap: break-word; caret-color: var(--accent); min-height: 50vh; }
-  #notes { width: 260px; margin-left: 40px; position: relative; flex: none; }
-  #notes:empty, body.reviewing #notes { display: none; }
 
   mark { background: var(--hl); color: inherit; border-radius: 2px; }
   mark.active { outline: 2px solid var(--accent); }
   .pin { color: var(--accent); cursor: pointer; user-select: none; font-size: .8em; padding: 0 2px; }
 
-  .note { position: absolute; left: 0; right: 0; background: var(--note-bg); border: 1px solid var(--line); border-radius: 6px;
-          padding: 8px 10px; font: 13px/1.45 -apple-system, sans-serif; transition: top .15s; }
-  .note.active { border-color: var(--accent); }
-  .note .c { outline: none; white-space: pre-wrap; padding: 2px 0; }
-  .note .c + .c { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
-  .note .c.claude::before { content: "Claude"; display: block; font-size: 11px; font-weight: 600; color: var(--accent); }
-  .note .acts { display: flex; gap: 2px; justify-content: flex-end; margin: 4px -6px -4px 0; opacity: 0; }
-  .note:hover .acts, .note.active .acts { opacity: 1; }
-  .note .acts button { font-size: 11px; padding: 2px 6px; }
 
   /* review mode */
   .chg { position: relative; border-radius: 3px; }
@@ -85,21 +74,26 @@
 
   #panel { position: fixed; top: 0; right: 0; bottom: 44px; width: 340px; z-index: 15; overflow-y: auto; padding: 20px 18px 60px;
            background: var(--note-bg); border-left: 1px solid var(--line); font: 13px/1.45 -apple-system, sans-serif; }
-  body.panel-open #notes { visibility: hidden; }
+  body.panel-open .wrap { padding-right: calc(340px + 2rem); }
   #panel h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 18px 0 6px; }
   #panel h3:first-child { margin-top: 0; }
   #panel .item { padding: 8px 0; border-bottom: 1px solid var(--line); }
-  #panel .item.open { cursor: pointer; }
-  #panel .item.open:hover q { color: var(--fg); }
+  #panel .item.open { border-left: 2px solid transparent; padding-left: 10px; margin-left: -12px; }
+  #panel .item.active { border-left-color: var(--accent); }
+  #panel .item.open q { cursor: pointer; } #panel .item.open q:hover { color: var(--fg); }
+  #panel .c { outline: none; white-space: pre-wrap; margin-top: 4px; }
+  #panel .c.claude::before, #panel p.claude::before { content: "Claude"; display: block; font-size: 11px; font-weight: 600; color: var(--accent); }
+  #panel .acts { display: flex; gap: 2px; justify-content: flex-end; margin: 2px -8px 0 0; opacity: 0; }
+  #panel .item:hover .acts, #panel .item.active .acts { opacity: 1; }
+  #panel .acts button { font-size: 11px; padding: 2px 6px; }
   #panel q { display: block; color: var(--dim); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #panel p { margin: 4px 0 0; white-space: pre-wrap; }
-  #panel p.claude::before { content: "Claude"; display: block; font-size: 11px; font-weight: 600; color: var(--accent); }
   #panel small { display: block; margin-top: 4px; color: var(--dim); font-size: 11px; }
   #banner { position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 25; display: flex; gap: 6px; align-items: center;
             padding: 8px 10px 8px 14px; background: var(--note-bg); border: 1px solid var(--del); border-radius: 8px;
             font: 13px -apple-system, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,.15); }
   #banner span { margin-right: 6px; }
-  body.hide-comments #notes, body.hide-comments .pin { display: none; }
+  body.hide-comments .pin { display: none; }
   body.hide-comments mark:not(.active) { background: none; }
   [hidden] { display: none !important; }
 </style>
@@ -117,7 +111,6 @@
     <div id="editor" contenteditable="plaintext-only" spellcheck="true"></div>
     <div id="review" hidden></div>
   </div>
-  <aside id="notes"></aside>
 </div>
 
 <div id="empty">
@@ -162,7 +155,7 @@
 
 <script>
 const $ = s => document.querySelector(s);
-const editor = $('#editor'), reviewEl = $('#review'), notesEl = $('#notes'), pageEl = $('#page');
+const editor = $('#editor'), reviewEl = $('#review');
 
 /* ---------- state ---------- */
 let handle = null, baseline = '', lastKnown = '', lastMod = 0;
@@ -223,7 +216,7 @@ function renderEditor(raw) {
   const end = document.createElement('br'); end.className = 'sentinel';
   frag.append(end);
   editor.replaceChildren(frag);
-  buildNotes();
+  renderPanel();
 }
 function makePin(cs) {
   const p = document.createElement('span');
@@ -440,62 +433,74 @@ editor.addEventListener('input', () => {
   if (!editor.querySelector('br.sentinel')) { const b = document.createElement('br'); b.className = 'sentinel'; editor.append(b); }
   markDirty(); status('Editing…');
   clearTimeout(saveTimer); saveTimer = setTimeout(save, 500);
-  requestAnimationFrame(() => { syncNotes(); updateWords(serialize()); });
+  requestAnimationFrame(() => { renderPanel(); updateWords(serialize()); });
 });
 function markDirty() { dirty = true; edits++; backup(); }
-function changed() { markDirty(); clearTimeout(saveTimer); save(); buildNotes(); }
+function changed() { markDirty(); clearTimeout(saveTimer); save(); renderPanel(); }
 
-/* ---------- comments ---------- */
+/* ---------- comments: highlights in the text, threads in the panel ---------- */
 const anchors = () => [...editor.querySelectorAll('mark, .pin')];
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 
-function buildNotes() {
-  notesEl.replaceChildren(...anchors().map(a => {
-    const n = document.createElement('div');
-    n.className = 'note'; n.anchor = a; a.note = n;
-    for (const c of JSON.parse(a.dataset.cs)) n.append(noteLine(c));
-    const acts = document.createElement('div'); acts.className = 'acts';
-    const reply = Object.assign(document.createElement('button'), { textContent: 'Reply' });
-    const resolve = Object.assign(document.createElement('button'), { textContent: 'Resolve' });
-    reply.onclick = () => { const l = noteLine(''); acts.before(l); l.focus(); };
-    resolve.onclick = () => resolveAnchor(a);
-    acts.append(reply, resolve); n.append(acts);
-    n.addEventListener('mouseenter', () => activate(a, true));
-    n.addEventListener('mouseleave', () => activate(a, false));
-    return n;
-  }));
-  syncNotes();
-  renderPanel();
-}
-function noteLine(text) {
-  const l = document.createElement('div');
-  l.className = 'c' + (/^claude:/i.test(text) ? ' claude' : '');
+function threadLine(text) {
+  const l = el('div', 'c' + (/^claude:/i.test(text) ? ' claude' : ''), text.replace(/^claude:\s*/i, ''));
   l.contentEditable = 'plaintext-only';
-  l.textContent = text.replace(/^claude:\s*/i, '');
   l.dataset.claude = l.classList.contains('claude') ? '1' : '';
   l.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); l.blur(); } });
   l.addEventListener('blur', () => {
-    const note = l.closest('.note'); if (!note) return;
+    const item = l.closest('.item'); if (!item) return;
     if (!l.textContent.trim()) l.remove();
-    const cs = [...note.querySelectorAll('.c')].map(x => (x.dataset.claude ? 'Claude: ' : '') + x.textContent.trim());
-    if (!cs.length) return resolveAnchor(note.anchor, false);
-    if (JSON.stringify(cs) !== note.anchor.dataset.cs) { note.anchor.dataset.cs = JSON.stringify(cs); changed(); }
+    const cs = [...item.querySelectorAll('.c')].map(x => (x.dataset.claude ? 'Claude: ' : '') + x.textContent.trim());
+    if (!cs.length) return resolveAnchor(item.anchor, false);
+    if (JSON.stringify(cs) !== item.anchor.dataset.cs) { item.anchor.dataset.cs = JSON.stringify(cs); changed(); }
   });
   return l;
 }
-function syncNotes() {
-  const list = anchors();
-  if (list.length !== notesEl.children.length || list.some(a => !a.note || !a.note.isConnected)) return buildNotes();
-  const top0 = pageEl.getBoundingClientRect().top;
-  let floor = 0;
-  for (const a of list) {
-    const y = Math.max(a.getBoundingClientRect().top - top0 - 8, floor);
-    a.note.style.top = y + 'px';
-    floor = y + a.note.offsetHeight + 8;
+
+function renderPanel() {
+  const open = mode === 'write' ? anchors() : [];
+  $('#panelBtn').textContent = 'Comments' + (open.length ? ` (${open.length})` : '');
+  const list = [el('h3', '', `Open · ${open.length}`)];
+  for (const a of open) {
+    const d = el('div', 'item open'); d.anchor = a; a.item = d;
+    const q = el('q', '', a.nodeName === 'MARK' ? a.textContent : 'Comment at a point');
+    q.title = 'Show in text';
+    q.onclick = () => { a.scrollIntoView({ block: 'center', behavior: 'smooth' }); flash(a); };
+    d.append(q);
+    for (const c of JSON.parse(a.dataset.cs)) d.append(threadLine(c));
+    const acts = el('div', 'acts'), reply = el('button', '', 'Reply'), resolve = el('button', '', 'Resolve');
+    reply.onclick = () => { const l = threadLine(''); acts.before(l); l.focus(); };
+    resolve.onclick = () => resolveAnchor(a);
+    acts.append(reply, resolve); d.append(acts);
+    d.addEventListener('mouseenter', () => activate(a, true));
+    d.addEventListener('mouseleave', () => activate(a, false));
+    list.push(d);
   }
+  if (!open.length) list.push(el('small', '', 'Select text and click ✱ Comment.'));
+  list.push(el('h3', '', `Resolved · ${resolvedLog.length}`));
+  for (const e of [...resolvedLog].reverse()) {
+    const d = el('div', 'item');
+    if (e.quote) d.append(el('q', '', e.quote));
+    for (const c of e.thread || []) d.append(el('p', /^claude:/i.test(c) ? 'claude' : '', c.replace(/^claude:\s*/i, '')));
+    d.append(el('small', '', `Resolved by ${e.by || '?'}${e.date ? ' · ' + e.date : ''}`));
+    list.push(d);
+  }
+  $('#panelList').replaceChildren(...list);
 }
-function activate(a, on) { a.classList.toggle('active', on); a.note?.classList.toggle('active', on); }
+
+function activate(a, on) { a.classList.toggle('active', on); a.item?.classList.toggle('active', on); }
+function flash(a) { activate(a, true); setTimeout(() => activate(a, false), 1500); }
+function showPanel(show) { $('#panel').hidden = !show; document.body.classList.toggle('panel-open', show); }
+$('#panelBtn').onclick = () => showPanel($('#panel').hidden);
 editor.addEventListener('mouseover', e => { const a = e.target.closest('mark, .pin'); if (a) activate(a, true); });
 editor.addEventListener('mouseout', e => { const a = e.target.closest('mark, .pin'); if (a) activate(a, false); });
+editor.addEventListener('click', e => {
+  const a = e.target.closest('mark, .pin');
+  if (!a || prefs.hideComments) return;
+  showPanel(true);
+  a.item?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  flash(a);
+});
 
 function resolveAnchor(a, record = true) {
   if (record) resolvedLog.push({
@@ -506,35 +511,6 @@ function resolveAnchor(a, record = true) {
   editor.normalize();
   changed();
 }
-
-/* comments panel: open and resolved */
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-function renderPanel() {
-  const open = mode === 'write' ? anchors() : [];
-  $('#panelBtn').textContent = 'Comments' + (open.length ? ` (${open.length})` : '');
-  const item = (quote, thread, foot) => {
-    const d = el('div', 'item');
-    if (quote) d.append(el('q', '', quote));
-    for (const c of thread) d.append(el('p', /^claude:/i.test(c) ? 'claude' : '', c.replace(/^claude:\s*/i, '')));
-    if (foot) d.append(el('small', '', foot));
-    return d;
-  };
-  const list = [el('h3', '', `Open · ${open.length}`)];
-  for (const a of open) {
-    const d = item(a.nodeName === 'MARK' ? a.textContent : '', JSON.parse(a.dataset.cs));
-    d.classList.add('open');
-    d.onclick = () => { a.scrollIntoView({ block: 'center', behavior: 'smooth' }); activate(a, true); setTimeout(() => activate(a, false), 1500); };
-    list.push(d);
-  }
-  list.push(el('h3', '', `Resolved · ${resolvedLog.length}`));
-  for (const e of [...resolvedLog].reverse())
-    list.push(item(e.quote, e.thread || [], `Resolved by ${e.by || '?'}${e.date ? ' · ' + e.date : ''}`));
-  $('#panelList').replaceChildren(...list);
-}
-$('#panelBtn').onclick = () => {
-  $('#panel').hidden = !$('#panel').hidden;
-  document.body.classList.toggle('panel-open', !$('#panel').hidden);
-};
 
 /* floating Comment button over a selection */
 const selBtn = $('#selbtn');
@@ -669,7 +645,6 @@ function applyPrefs() {
   document.body.classList.toggle('hide-comments', !!prefs.hideComments);
   $('#toggleCommentsBtn').textContent = prefs.hideComments ? 'Show comments' : 'Hide comments';
   localStorage.setItem('prefs', JSON.stringify(prefs));
-  requestAnimationFrame(syncNotes);
 }
 $('#themeBtn').onclick = () => { prefs.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; applyPrefs(); };
 $('#fontBtn').onclick = () => { const f = ['duo', 'serif', 'sans']; prefs.font = f[(f.indexOf(prefs.font || 'duo') + 1) % 3]; applyPrefs(); };
@@ -677,7 +652,6 @@ const toggleComments = () => { prefs.hideComments = !prefs.hideComments; applyPr
 $('#toggleCommentsBtn').onclick = toggleComments;
 document.addEventListener('keydown', e => { if (e.metaKey && e.altKey && e.code === 'KeyC') { e.preventDefault(); toggleComments(); } });
 $('#fullBtn').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
-addEventListener('resize', () => requestAnimationFrame(syncNotes));
 applyPrefs();
 
 /* ---------- export: Markdown to a clean standalone HTML file ---------- */
