@@ -484,6 +484,7 @@ async function openHandleNow(h, freshBaseline) {
   await setBaseline(stored ?? text);
   $('#empty').hidden = true; $('#wrap').hidden = false; $('#bar').hidden = false;
   $('#fname').textContent = h.name; document.title = h.name + ' · Redline';
+  prefs.hideComments = true;  // each file opens for writing: comments show only when you ask
   applyPrefs();
   show(text);
   checkBackup(text);
