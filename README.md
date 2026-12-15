@@ -19,7 +19,7 @@ that you accept or reject one change at a time.
 - **Drafts** (Mac app). ⌘N opens an empty page in your drafts folder immediately. ⇧⌘O shows all drafts and finds words in their text. Each file opens where you stopped. You can also drop a file on the window to open it.
 - **Focus** (⌘D). Dims all but the current sentence or paragraph, and keeps the line in the middle of the screen.
 - **Style check** (⌥⇧⌘D). Strikes through fillers, redundancies, clichés, weasel words, hedges, AI phrases, difficult words, hidden verbs ("make a decision" for "decide") and passive voice while you write, and shades sentences of more than 25 words. Point to a mark to see the reason, or a simpler word. It runs on your computer and does not change the file. Click ✎ to turn groups on or off and to add your own words.
-- **Spelling and grammar** (Mac app). The checker of macOS underlines mistakes as you type. Edit > Spelling and Grammar changes it.
+- **Spelling and grammar** (Mac app). The checker of macOS underlines mistakes as you type. Edit > Spelling and Grammar changes it. Edit > Substitutions has curly quotes, smart dashes (off, because Markdown needs `---`) and your own text replacements.
 - **Syntax highlight** (Mac app, View menu). Colors nouns, verbs, adjectives, adverbs and conjunctions, like iA Writer, with Apple's on-device language tools.
 - **Read aloud** (⌥⌘L). Reads from the cursor, or only the selection, and marks the current sentence. You hear mistakes that you do not see. ⌘. stops it.
 - **Go to a heading** (⌘J), **Find and replace** (⌘F), and a **word count** that also shows the time to read the text and the number of questions. Select text to count only that part.

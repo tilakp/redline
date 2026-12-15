@@ -350,7 +350,8 @@ final class EditorView: WKWebView {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         // grammar underlines next to spelling (macOS's own checker); Edit > Spelling and Grammar changes it
-        UserDefaults.standard.register(defaults: ["WebContinuousSpellCheckingEnabled": true, "WebGrammarCheckingEnabled": true])
+        // no smart dashes: they change the Markdown marks "---" and "| --- |"; Edit > Substitutions can turn them on
+        UserDefaults.standard.register(defaults: ["WebContinuousSpellCheckingEnabled": true, "WebGrammarCheckingEnabled": true, "WebAutomaticDashSubstitutionEnabled": false])
         let config = WKWebViewConfiguration()
         // test runs get their own empty storage, so they never touch the user's settings or last file
         if testing { config.websiteDataStore = .nonPersistent() }
@@ -525,6 +526,13 @@ final class EditorView: WKWebView {
                   item("Correct Spelling Automatically", NSSelectorFromString("toggleAutomaticSpellingCorrection:"), "")] {
             spelling.submenu!.addItem(i)
         }
+        let substitutions = NSMenuItem(title: "Substitutions", action: nil, keyEquivalent: "")
+        substitutions.submenu = NSMenu(title: "Substitutions")
+        for i in [item("Smart Quotes", NSSelectorFromString("toggleAutomaticQuoteSubstitution:"), ""),
+                  item("Smart Dashes", NSSelectorFromString("toggleAutomaticDashSubstitution:"), ""),
+                  item("Text Replacement", NSSelectorFromString("toggleAutomaticTextReplacement:"), "")] {
+            substitutions.submenu!.addItem(i)
+        }
         let recent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
         recent.submenu = NSMenu(title: "Open Recent")
         recent.submenu!.delegate = self
@@ -573,6 +581,7 @@ final class EditorView: WKWebView {
             item("Find Previous", #selector(findPrevious), "g", [.command, .shift]),
             .separator(),
             spelling,
+            substitutions,
             item("Read Aloud", #selector(readAloud), "l", [.command, .option]),
         ])
         menu("Format", [
