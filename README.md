@@ -14,21 +14,21 @@ that you accept or reject one change at a time.
 
 ### Write
 
-- **A calm page.** One column, monospace or serif, dark and light themes. Headings have a soft color, and the Markdown marks are dim. ⌘+ and ⌘− change the text size (Mac app).
+- **A calm page.** One column, three fonts (monospace, serif, sans-serif), dark and light themes. Headings have a soft color, and the Markdown marks are dim. ⌘+ and ⌘− change the text size (Mac app).
 - **Easy typing.** Return continues a list, and the numbers stay in order. Tab and ⇧Tab move an item in or out. ⌘B and ⌘I make words bold or italic. Paste a web address on selected words to make a link, and ⌘-click to open it.
-- **Drafts** (Mac app). ⌘N opens an empty page in your drafts folder immediately. ⇧⌘O shows all drafts and finds words in their text. Each file opens where you stopped. You can also drop a file on the window to open it.
+- **Drafts** (Mac app). ⌘N opens an empty page in your drafts folder immediately. ⇧⌘O shows all drafts and finds words in their text. Each file opens where you stopped. You can also drop a file on the window to open it. The first time, you choose the drafts folder. File > Set Drafts Folder changes it.
 - **Focus** (⌘D). Dims all but the current sentence or paragraph, and keeps the line in the middle of the screen.
 - **Style check** (⌥⇧⌘D). Strikes through fillers, redundancies, clichés, weasel words, hedges, AI phrases, difficult words, hidden verbs ("make a decision" for "decide") and passive voice while you write, and shades sentences of more than 25 words. Point to a mark to see the reason, or a simpler word. It runs on your computer and does not change the file. Click ✎ to turn groups on or off and to add your own words.
 - **Spelling and grammar** (Mac app). The checker of macOS underlines mistakes as you type. Edit > Spelling and Grammar changes it. Edit > Substitutions has curly quotes, smart dashes (off, because Markdown needs `---`) and your own text replacements.
 - **Syntax highlight** (Mac app, View menu). Colors nouns, verbs, adjectives, adverbs and conjunctions, like iA Writer, with Apple's on-device language tools.
 - **Read aloud** (⌥⌘L). Reads from the cursor, or only the selection, and marks the current sentence. You hear mistakes that you do not see. ⌘. stops it.
-- **Go to a heading** (⌘J), **Find and replace** (⌘F), and a **word count** that also shows the time to read the text and the number of questions. Select text to count only that part.
+- **Go to a heading** (⌘J), **Find and replace** (⌘F), and a **word count**. Click the count to see the time to read the text and the number of questions. Select text to count only that part.
 
 ### Edit with Claude
 
 - **See every edit.** Added text is green, removed text is red. Accept or reject each change, or all of them. In the Mac app, point to a change to see why Claude made it.
-- **Comments for Claude.** Select words and click **✱ Comment** (⌥⌘M). The text shows only a highlight. Click it to open the thread in the side bar, where you reply or resolve. Comments are plain [CriticMarkup](https://criticmarkup.com) in the file, so Claude sees them next to the text. In the Mac app, **Ask Claude** on a comment does the work for that comment only. If a fact is missing, Claude asks for it in a reply. Resolved comments stay in a hidden block at the end of the file, with what was done.
-- **Chat in the side bar** (⌘K, Mac app). One chat for each file. Type a request ("tighten this", "address my comments"), then follow up ("shorter", "why did you cut that?"): Claude remembers the chat, and the changes that you rejected. Selected text goes with your request. The app runs [Claude Code](https://claude.com/claude-code) on the open file with your existing login, commits before and after with git, and shows the edits for review. ⌘. stops it. The chat is kept in the app, not in your file.
+- **Comments for Claude.** Select words and click **✱ Comment** (⌥⌘M). The text shows only a highlight. Click it to open the thread in the side bar, where you reply or resolve. Comments are plain [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit) in the file, so Claude sees them next to the text. In the Mac app, **Ask Claude** on a comment does the work for that comment only. If a fact is missing, Claude asks for it in a reply. Resolved comments stay in a hidden block at the end of the file, with what was done.
+- **Chat in the side bar** (⌘K, Mac app). One chat for each file. Type a request ("tighten this", "address my comments"), then follow up ("shorter", "why did you cut that?"): Claude remembers the chat, and the changes that you rejected. Selected text goes with your request. The app runs [Claude Code](https://claude.com/claude-code) on the open file with your existing login, and shows the edits for review. If the folder is a git repo, it commits before and after. ⌘. stops it. The chat is kept in the app, not in your file.
 - **Proofread** (⌥⌘P) and **Tighten** (⌥⌘T, Mac app). Proofread fixes spelling, grammar and punctuation. Tighten removes the words that you do not need, and keeps your questions, your deadlines and real doubts such as "probably". Both work on the selection or on the whole text, and each change is a tracked change that you accept or reject.
 - **Writing styles** (⌥⌘S, Mac app). Writes the selection, or the whole text, again in a style: **Brief**, **Bottom line first**, **Plain language** or **Simplified Technical English**. You see a warning if a number, a name or a link is different. Then you keep the new or the old text.
 - **Reader check** (Mac app, Review menu). Say who will read the text and what you want from this person. Claude reads it as that person, and adds a maximum of four comments where the reader would have a question or misread the text. It does not edit the text.
@@ -51,7 +51,7 @@ that you accept or reject one change at a time.
 
 ### Your files
 
-- **Plain Markdown on your disk**, with autosave, a backup of text that is not saved, and optional git commits every 5 minutes. A save keeps the Finder tags and the dates of the file.
+- **Plain Markdown on your disk**, with autosave, a backup of text that is not saved, and optional git commits every 5 minutes. A save keeps the Finder tags and the creation date of the file.
 - **Rename or move** (Mac app, File menu) keeps the comments, the chat and the past versions. If the open file is moved or deleted by another app, Redline tells you and keeps your text.
 - **Help** (Mac app). Type a word in the Help menu to find a command.
 
@@ -59,7 +59,7 @@ that you accept or reject one change at a time.
 
 ### Mac app (recommended)
 
-The Mac app is the main way to use Redline (about 1 MB, macOS 14 or later). It has native menus, opens `.md` files from Finder,
+The Mac app is the main way to use Redline (less than 1 MB, macOS 14 or later). It has native menus, opens `.md` files from Finder,
 and reads the clipboard for **Paste edits** without asking. Build it with the Xcode command line tools:
 
 ```sh
@@ -107,7 +107,7 @@ Drafts folder: ~/writing
 | ⌘+ / ⌘− / ⌘0 | Text size: bigger, smaller, default (Mac app) |
 | ⌘D | Focus: off, sentence, paragraph |
 | ⌥⇧⌘D | Style check |
-| ⌥⌘L | Read aloud |
+| ⌥⌘L / ⌘. | Read aloud / stop |
 | ⌘J | Go to a heading |
 | ⌘F, then ⌘G / ⇧⌘G | Find and replace, then the next / previous one |
 | ⌥⌘M | Comment on the selection |
@@ -122,7 +122,7 @@ Drafts folder: ~/writing
 | ⌥⇧⌘V | Paste edits over the selection |
 | ⇧⌘V | Paste as plain text |
 | ⇧⌘C | Copy clean text for email |
-| ⌘P | Print or save as PDF (Mac app) |
+| ⌘P / ⌘E | Print or save as PDF / export HTML (Mac app) |
 
 ## File format
 
