@@ -30,7 +30,7 @@
   button:hover { color: var(--fg); background: var(--line); }
 
   .wrap { display: flex; justify-content: center; padding: 14vh 2rem 40vh; }
-  #page { width: min(680px, 100%); position: relative; }
+  #page { width: min(37.8em, 100%); position: relative; }
   #editor, #review { outline: none; white-space: pre-wrap; word-wrap: break-word; caret-color: var(--accent); min-height: 50vh; }
 
   mark { background: var(--hl); color: inherit; border-radius: 2px; }
@@ -139,9 +139,12 @@
   #styleGroups { display: flex; flex-wrap: wrap; gap: 4px 14px; } #styleGroups label { white-space: nowrap; }
   #settings label { display: flex; gap: 8px; align-items: center; padding: 3px 0; } #settings label small { color: var(--dim); }
   #settings select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; font: 13px -apple-system, sans-serif; }
+  ::highlight(md) { color: var(--dim); }
+  ::highlight(head) { color: color-mix(in srgb, var(--accent) 55%, var(--fg)); }
   ::highlight(dim) { color: color-mix(in srgb, var(--fg) 25%, var(--bg)); }
   ::highlight(style) { text-decoration: line-through; text-decoration-color: var(--dim); }
   ::highlight(long) { background-color: color-mix(in srgb, var(--fg) 8%, transparent); }
+  ::highlight(speak) { background-color: color-mix(in srgb, var(--accent) 22%, transparent); }
   ::highlight(find) { background-color: color-mix(in srgb, var(--accent) 22%, transparent); }
   ::highlight(findcur) { background-color: color-mix(in srgb, var(--accent) 55%, transparent); }
   .navcur { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 2px; }
@@ -158,7 +161,8 @@
   #pickList button { text-align: left; color: var(--fg); padding: 6px 8px; } #pickList button:focus { background: var(--line); outline: none; }
   #pickList small { color: var(--dim); margin-right: 10px; } #pickList div { color: var(--dim); font-size: 12px; }
   #reader label { display: flex; flex-direction: column; gap: 4px; }
-  #reader input { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; font: 13px -apple-system, sans-serif; outline: none; } #reader input:focus { border-color: var(--accent); }
+  #pickList .info { display: block; margin: 3px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #reader input, #pickFind { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; font: 13px -apple-system, sans-serif; outline: none; } #reader input:focus, #pickFind:focus { border-color: var(--accent); }
   #review:has(> .new) { color: var(--dim); } #review > .new { color: var(--fg); }
   #rwFacts { color: var(--del); } #rwShow { margin-right: 16px; }
   body.asking #askBtn { color: var(--accent); }
@@ -193,6 +197,7 @@
   <button id="rwOld" title="⌥⌘R">Keep old text</button>
   <button id="rwNew" title="⌥⌘A" class="primary">Keep new text</button>
 </div>
+<div id="sendbar" class="topbar" hidden><b>Check before you send:</b><span></span><button id="sendShow">Show</button><button id="sendClose">Close</button></div>
 <div id="tip" hidden></div>
 <div id="tcpop" hidden><div id="tcwhy" class="why"></div><button id="tcAccept">✓ Accept</button><button id="tcReject">✕ Reject</button></div>
 
@@ -287,6 +292,7 @@
 <div id="picker" hidden>
   <b></b>
   <small></small>
+  <input id="pickFind" spellcheck="false">
   <div id="pickList"></div>
   <div class="row"><span class="grow"></span><button id="pickCancel">Cancel</button></div>
 </div>
@@ -332,7 +338,7 @@ function nativeHandle(path) {
 }
 const storable = h => h.path ? { path: h.path } : h;  // native handles are stored as their path
 const revive = h => h?.path ? nativeHandle(h.path) : h;
-async function openPath(path) { const h = nativeHandle(path); await kv('handle', storable(h)); await openHandle(h); }
+const openPath = (path, fresh) => openHandle(nativeHandle(path), fresh);
 async function flushSave() { clearTimeout(saveTimer); if (dirty) await save(); }
 
 /* ---------- state ---------- */
@@ -412,7 +418,7 @@ function renderEditor(raw) {
   if (i < raw.length) frag.append(...trackedNodes(raw.slice(i)));
   const end = document.createElement('br'); end.className = 'sentinel';
   frag.append(end);
-  editor.replaceChildren(frag);
+  editor.replaceChildren(frag); clearUndo(); stopReading(); $('#sendbar').hidden = true;
   renderPanel();
   updateTcBar();
   refreshMarks();
@@ -534,20 +540,25 @@ async function fileRecord(h) {
 async function setBaseline(text, r = rec) { if (r === rec) baseline = text; r.baseline = text; await kv('file:' + r.id, r).catch(() => {}); }
 
 // Opens run one after another: the app can restore the last file and open one from Finder at the same time.
-let opening = Promise.resolve();
-function openHandle(h, freshBaseline) { return opening = opening.catch(() => {}).then(whenIdle).then(() => openHandleNow(h, freshBaseline)); }
+let opening = Promise.resolve(), wanted = null;  // wanted: the last file that was asked for
+function openHandle(h, freshBaseline) {
+  wanted = h;
+  return opening = opening.then(whenIdle).then(() => openHandleNow(h, freshBaseline))
+    .catch(e => { const s = e.message.includes(h.name) ? e.message : `Cannot open ${h.name}. ${e.message}`; status(s, true); $('#emptymsg').textContent = s; });  // the file that is open stays open
+}
 async function whenIdle() {  // the result of Claude's work goes to the file and the chat that it is for; then your last edits are saved
   if (asking || aiBusy) status('The other file opens after this work. ⌘. stops it.');
   while (asking || aiBusy || busy) await new Promise(f => setTimeout(f, 100));
   if (handle) await flushSave();
 }
 async function openHandleNow(h, freshBaseline) {
+  const f = await h.getFile(), text = await f.text(), r = await fileRecord(h);  // read it first: if this fails, nothing changes
+  if (!native && text.includes('\ufffd')) throw new Error('It is not a text file in UTF-8.');
+  await flushSave();  // what you typed in this moment
   clearInterval(pollTimer);
-  handle = h; dirty = false; setMissing(false);
+  handle = h; rec = r; dirty = false; setMissing(false);
+  await kv('handle', storable(h)).catch(() => {});  // the file that opens at the next start
   if (h.path) call('opened', { path: h.path });
-  rec = await fileRecord(h);
-  const f = await h.getFile();
-  const text = await f.text();
   lastMod = f.lastModified; lastKnown = text;
   const stored = freshBaseline !== undefined ? freshBaseline : rec.baseline;
   await setBaseline(stored ?? text);
@@ -556,7 +567,7 @@ async function openHandleNow(h, freshBaseline) {
   prefs.hideComments = true;  // each file opens for writing: comments show only when you ask
   loadChat();
   applyPrefs();
-  show(text);
+  show(text); scrollTo(0, 0); if (mode === 'write') caretBack(true);
   checkBackup(text);
   pollTimer = setInterval(poll, 1000);
   learnRules();
@@ -585,6 +596,11 @@ $('#restoreBtn').onclick = async () => {
 $('#copyBtn').onclick = async () => { const b = getBackup(); if (b) { await navigator.clipboard.writeText(splitDoc(b.text).body); status('Your version is copied'); } };
 $('#discardBtn').onclick = () => { localStorage.removeItem(bkKey()); $('#banner').hidden = true; };
 
+function caretBack(scroll) {  // you can type immediately, where you stopped
+  editor.focus({ preventScroll: true });
+  setCaretOffset(Math.min(rec.caret || 0, editor.textContent.length));
+  if (scroll && rec.caret) centerCaret();
+}
 function show(text) {
   if (text === baseline) enterWrite(text); else enterReview(text);
 }
@@ -619,11 +635,12 @@ async function save() {
     if (f.lastModified !== lastMod && (await f.text()) !== lastKnown) { busy = false; return poll(); }
     const v = edits, text = joinDoc(serialize(), resolvedLog);
     await writeFile(text);
+    if (editor.contains(getSelection().focusNode)) rec.caret = caretOffset();
     await setBaseline(text);
     if (getBackup()?.text === text) localStorage.removeItem(bkKey());
     if (edits === v) { dirty = false; if ($('#status').textContent === '· Editing…') status('Saved'); }  // a message about your last action stays
     else { clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); } // typed during the save
-  } catch (e) { status('Save failed: ' + e.message + '. Your text is kept as a backup.', true); }
+  } catch (e) { status(`Save failed: ${e.message.replace(/\.$/, '')}. Your text is kept as a backup.`, true); }
   busy = false;
 }
 
@@ -645,14 +662,115 @@ function enterWrite(text) {
   status('Saved');
 }
 
+/* ---------- typing: new lines, lists, bold, italic and links ---------- */
+// puts text in place of the selection, so that undo works. insertText makes a <div> for each new line in WebKit, but our marks need "\n"
+function insert(text) {
+  if (tracking()) { pushUndo(); trackedInsert(text); onEdited(); }
+  else if (text === '\n') document.execCommand('insertLineBreak');
+  else if (!text.includes('\n')) document.execCommand('insertText', false, text);
+  else {
+    editor.contentEditable = 'true';
+    document.execCommand('insertHTML', false, text.replace(/&/g, '&amp;').replace(/</g, '&lt;'));
+    editor.contentEditable = 'plaintext-only';
+  }
+}
+function setSel(r) { const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+let bulk = false;
+// small edits as one undo step: [start, end, new text, mark] in the visible text, the last edit first.
+// mark: -1 or 1 for a mark at the start or at the end of some words: if the words have a comment, the mark goes into it
+function editText(list) {
+  const map = textMap(), s = list.at(-1)[0], e = Math.max(...list.map(x => x[1])), all = s < e && !tracking() && mapRange(map, s, e);
+  if (all && [all.startContainer, all.endContainer].every(n => n.parentNode === editor) && !all.cloneContents().firstElementChild)
+    return replaceHit(all, list.reduce((t, [a, b, text]) => t.slice(0, a - s) + text + t.slice(b - s), map.text.slice(s, e)));
+  bulk = true;  // a comment or a tracked change is in the text: one by one, so that it stays
+  try {
+    for (let [a, b, text, mark] of list) {
+      const map = textMap();
+      if (mark < 0 && !tracking()) { const c = String.fromCodePoint(map.text.codePointAt(a)); b = a + c.length; text += c; }  // new text at an edge goes before it, so put the first letter again
+      const r = mapRange(map, a === b && mark > 0 ? a - 1 : a, a === b && !(mark > 0) ? b + 1 : b);
+      if (a === b) r.collapse(!(mark > 0));
+      replaceHit(r, text);
+    }
+  } finally { bulk = false; }
+  onEdited();
+}
+function mapSel(a, b) {  // a selection in the visible text; a caret goes to the end of the text before it
+  const map = textMap(), r = mapRange(map, a < b ? a : Math.max(a - 1, 0), b || 1);
+  if (a === b) r.collapse(!a);
+  setSel(r);
+}
+const ITEM = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)(\[[ xX]\][ \t]+)?|^(?:>[ \t]?)+/;  // the start of a list item or a quote: space, mark, space, checkbox
+function selLines() {  // the selection in the visible text, and the lines that it touches: [start, text]
+  const sel = getSelection(), map = textMap(); if (!sel.rangeCount || !editor.contains(sel.focusNode)) return null;
+  const r = sel.getRangeAt(0), a = mapOffset(map, r.startContainer, r.startOffset), b = mapOffset(map, r.endContainer, r.endOffset), t = map.text;
+  const lines = []; let at = a ? t.lastIndexOf('\n', a - 1) + 1 : 0;
+  do { const e = t.indexOf('\n', at); lines.push([at, t.slice(at, e < 0 ? undefined : e)]); at = e < 0 ? Infinity : e + 1; } while (at < b);
+  return { t, a, b, lines };
+}
+function newLine() {  // Return in a list starts the next item. Return in an empty item ends the list
+  const x = selLines(), [s, line] = x?.lines[0] || [], m = line?.match(ITEM);
+  if (!m || x.a !== x.b || x.a < s + m[0].length) return insert('\n');
+  if (line.length === m[0].length) return editText([[s, s + line.length, '']]);
+  const n = parseInt(m[2]), next = [];
+  if (n >= 0 && !tracking()) {  // the items after it, if they are in order, get the next numbers
+    let at = s + line.length + 1, k = n + 1;
+    for (const l of x.t.slice(at).split('\n')) {
+      const y = l.match(ITEM);
+      if (y?.[2] === k + m[2].slice(-1) && y[1] === m[1]) next.unshift([at + y[1].length, at + y[1].length + `${k}`.length, `${++k}`]);
+      else if (!/^\s+\S/.test(l) || y?.[1].length <= m[1].length) break;
+      at += l.length + 1;
+    }
+  }
+  const item = m[2] ? m[1] + (n >= 0 ? n + 1 + m[2].slice(-1) : m[2]) + m[3] + (m[4] ? '[ ] ' : '') : m[0], to = x.a + item.length + 1;
+  if (!next.length) { insert('\n'); return insert(item); }
+  editText([...next, [x.a, x.a, '\n' + item]]); mapSel(to, to);
+}
+function indent(out) {  // Tab and ⇧Tab move list items one level in or out
+  const x = selLines(), items = x?.lines.filter(([, l]) => ITEM.test(l) && !l.startsWith('>')) || [];
+  if (!items.length) return out || insert('\t');
+  const list = items.map(([s, l]) => out ? [s, s + l.match(/^(?:\t| {0,4})/)[0].length, ''] : [s, s, '    ']).filter(([a, b, t]) => t || a < b).reverse();
+  if (!list.length) return;
+  const to = p => p + list.reduce((n, [a, b, t]) => n + (a <= p ? t.length - Math.min(b, p) + a : 0), 0), a = to(x.a), b = to(x.b);
+  editText(list); mapSel(a, b);
+}
+function toggleMark(m) {  // ** or _ around the selection, or around the word at the caret. The same key removes it
+  const x = mode === 'write' && selLines(); if (!x) return;
+  const { t } = x, n = m.length, caret = x.a === x.b, word = /[\p{L}\p{N}'’-]/u; let { a, b } = x;
+  if (caret) { while (word.test(t[a - 1] || '')) a--; while (word.test(t[b] || '')) b++; }
+  const parts = x.lines.map(([s, l]) => {  // each line has its own marks: [start, end, the marks that are there]
+    let i = Math.max(a, s + l.match(/^\s*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX]\]\s+)?)*/)[0].length), j = Math.min(b, s + l.length);
+    while (i < j && /\s/.test(t[i])) i++; while (j > i && /\s/.test(t[j - 1])) j--;
+    const p = i + t.slice(i, j).match(/^[*_]*/)[0].length, q = Math.max(p, j - t.slice(i, j).match(/[*_]*$/)[0].length);
+    const L = t.slice(Math.max(p - 6, 0), p).match(/[*_]*$/)[0], R = t.slice(q, q + 6).match(/^[*_]*/)[0];
+    const c = ['**', '__'].map(c => c.slice(0, n)).find(c => [L, R].every(s => s.includes(c) && (n === 2 || s.split(c).length % 2 === 0)));
+    return c ? [p, q, [p - L.length + L.lastIndexOf(c), q + R.indexOf(c)]] : [i, j];
+  }).filter(([i, j]) => j > i);
+  if (!parts.length) { insert(m + m); for (let i = 0; i < n; i++) getSelection().modify('move', 'backward', 'character'); return; }
+  const off = parts.every(p => p[2]), list = [];
+  let from, to, d = 0;  // the new selection: the same words
+  for (const [i, j, on] of parts) {
+    const old = off || on ? [] : n === 2 ? [...t.slice(i, j).matchAll(/\*\*/g)].map(x => i + x.index) : [];  // bold words in the words that become bold
+    if (off) list.push([on[0], on[0] + n, ''], [on[1], on[1] + n, '']);
+    else if (!on) list.push([i, i, m, -1], ...old.map(k => [k, k + n, '']), [j, j, m, 1]);
+    d += off ? -n : on ? 0 : n; from ??= i + d; d -= old.length * n; to = j + d; d += off ? -n : on ? 0 : n;
+  }
+  editText(list.reverse());
+  caret ? mapSel(x.a + (off ? -n : n), x.a + (off ? -n : n)) : mapSel(from, to);
+}
 editor.addEventListener('keydown', e => {
-  if (e.key !== 'Enter' || e.isComposing) return;
-  e.preventDefault();
-  if (tracking()) { pushUndo(); trackedInsert('\n'); onEdited(); }
-  else document.execCommand('insertText', false, '\n');
+  if (e.isComposing) return;
+  const other = e.metaKey || e.ctrlKey || e.altKey;
+  if (e.key === 'Enter') { e.preventDefault(); other || e.shiftKey ? insert('\n') : newLine(); }
+  if (e.key === 'Tab' && !other) { e.preventDefault(); indent(e.shiftKey); }
+});
+editor.addEventListener('beforeinput', e => {  // new lines that do not come from the keyboard, such as dictation
+  const text = e.inputType === 'insertParagraph' ? '\n' : e.inputType === 'insertText' && e.data || '';
+  if (!tracking() && text.includes('\n')) { e.preventDefault(); insert(text); }
 });
 editor.addEventListener('input', onEdited);
 function onEdited() {
+  if (bulk) return;
+  stopReading();
   if (!editor.querySelector('br.sentinel')) { const b = document.createElement('br'); b.className = 'sentinel'; editor.append(b); }
   markDirty(); status('Editing…');
   clearTimeout(saveTimer); saveTimer = setTimeout(save, 500);
@@ -767,14 +885,16 @@ function setCaretOffset(n) {
     if (n <= t.length) { const r = document.createRange(); r.setStart(t, n); r.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(r); return; }
     n -= t.length;
   }
+  getSelection().collapse(editor, 0);  // an empty file
 }
 const editorState = () => ({ text: serialize(), caret: caretOffset() });
 function pushUndo() {
   const now = Date.now();
   if (!tracking() && edits !== ownEdit) undoStack = [];  // you typed after the last of these changes: one step back must not remove that text
-  if (now - lastUndo > 800 || !undoStack.length) { undoStack.push(editorState()); if (undoStack.length > 300) undoStack.shift(); }
+  if (now - lastUndo > 800 || !undoStack.length) { undoStack.push(editorState()); if (undoStack.length > 300) undoStack.shift(); clearUndo(); }
   lastUndo = now; redoStack = []; ownEdit = edits + 1;
 }
+const clearUndo = () => native && call('clearUndo');  // the steps of the web view no longer fit: they could put old text, or text of the last file, in this text
 const inField = () => document.activeElement.matches('input, textarea, .c');  // the chat, a comment, find: these have the normal undo
 const ownUndo = stack => mode === 'write' && !inField() && (tracking() || (edits === ownEdit && stack.length > 0));
 function restoreState(st) { renderEditor(st.text); editor.focus(); setCaretOffset(st.caret); lastUndo = 0; onEdited(); ownEdit = edits; }
@@ -1046,7 +1166,7 @@ function renderReview() {
     c.append(del, ins, x);
     frag.append(c);
   }
-  reviewEl.replaceChildren(frag);
+  reviewEl.replaceChildren(frag); refreshMarks();
   countLeft();
 }
 function countLeft() {
@@ -1062,7 +1182,7 @@ async function finishReview(force) {
     if (result !== lastKnown) await writeFile(result);
     await setBaseline(result);
     noteDecision(segs.flatMap((s, i) => s.eq === undefined && (force || s.d) === 'r' ? [inWords(segs[i - 1]?.eq, s.del, s.ins, segs[i + 1]?.eq)] : []), false, force === 'r' && segs.filter(s => s.eq === undefined).length > 1);
-    enterWrite(result);
+    enterWrite(result); caretBack();
     learnRules();
   } catch (e) { status('Save failed: ' + e.message); }
   busy = false;
@@ -1074,7 +1194,7 @@ $('#done').onclick = () => finishReview(null);
 /* ---------- chrome: status, words, prefs, files ---------- */
 function status(s, loud) { const e = $('#status'); e.textContent = s ? '· ' + s : ''; e.title = s; e.classList.toggle('loud', !!loud); }  // loud: something failed
 const countWords = s => (s.match(/\S+/g) || []).length;
-const textOf = range => { const div = document.createElement('div'); div.append(range.cloneContents()); return plain(serialize(div)); };
+const rawOf = range => { const div = document.createElement('div'); div.append(range.cloneContents()); return serialize(div); }, textOf = range => plain(rawOf(range));
 const measure = text => ({ n: countWords(text), q: (text.match(/\?+(?=["'”’)\]*_]*(?:\s|$))/g) || []).length });  // words and questions
 let total = measure('');
 function updateWords(raw) { total = measure(plain(splitDoc(raw).body)); showWords(); }
@@ -1092,6 +1212,7 @@ const prefs = JSON.parse(localStorage.getItem('prefs') || '{}');
 function applyPrefs() {
   document.documentElement.dataset.theme = prefs.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   document.documentElement.dataset.font = prefs.font || 'duo';
+  document.documentElement.style.setProperty('--size', (prefs.size || 18) + 'px');
   $('#fontBtn').textContent = { duo: 'Duo', serif: 'Serif', sans: 'Sans' }[prefs.font || 'duo'];
   document.body.classList.toggle('hide-comments', !!prefs.hideComments);
   $('#panel').hidden = !!prefs.hideComments || !handle;  // no panel on the start screen
@@ -1104,20 +1225,28 @@ function applyPrefs() {
   localStorage.setItem('prefs', JSON.stringify(prefs));
   if (native) call('background', { color: getComputedStyle(document.body).backgroundColor });
 }
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyPrefs);  // the system theme, if you did not choose one
 $('#themeBtn').onclick = () => { prefs.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; applyPrefs(); };
 $('#fontBtn').onclick = () => { const f = ['duo', 'serif', 'sans']; prefs.font = f[(f.indexOf(prefs.font || 'duo') + 1) % 3]; applyPrefs(); };
+function textSize(step) {  // 0: the default size
+  const all = [14, 16, 18, 20, 22, 25, 28, 32];
+  prefs.size = all[step ? Math.min(Math.max(all.indexOf(prefs.size || 18) + step, 0), all.length - 1) : 2]; applyPrefs();
+}
 const toggleComments = () => showPanel(!!prefs.hideComments || (!!native && prefs.panelTab === 'claude'));
 document.addEventListener('keydown', e => { if (e.metaKey && e.altKey && e.code === 'KeyC') { e.preventDefault(); toggleComments(); } });
 $('#fullBtn').onclick = () => native ? call('fullscreen') : document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 applyPrefs();
 
 /* ---------- email: rich paste becomes Markdown; Copy gives clean rich text ---------- */
-const RICH = /<(b|strong|i|em|a|h[1-6]|li|blockquote)\b|font-weight:\s*(bold|[6-9]00)|font-style:\s*italic/i;
+const RICH = /<(b|strong|i|em|a|h[1-6]|li|blockquote|table)\b|mso-list|font-weight:\s*(bold|[6-9]00)|font-style:\s*italic/i;
 const OURS = /class="?tc\b|<mark\b/i;  // copied from Redline itself: plain text is right
 function htmlToMarkdown(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   doc.querySelectorAll('style, script, head, meta, title, img').forEach(e => e.remove());
+  const IN = '\u0001';  // one step of indent, until the spaces are clean
+  const airy = [...doc.querySelectorAll('p')].some(p => !p.textContent.trim());  // Outlook: empty paragraphs make the space, so each paragraph is one line
   const wrap = (s, m) => { const t = s.match(/^(\s*)([\s\S]*?)(\s*)$/); return t[2] ? `${t[1]}${m}${t[2]}${m}${t[3]}` : s; };
+  const styled = (n, prop, tags, on) => n.style.getPropertyValue(prop) ? on.test(n.style.getPropertyValue(prop)) : tags.test(n.localName);  // Google Docs puts all in <b style="font-weight:normal">
   const walk = node => {
     let out = '';
     for (const n of node.childNodes) {
@@ -1125,49 +1254,119 @@ function htmlToMarkdown(html) {
       if (n.nodeType !== 1) continue;
       const tag = n.nodeName.toLowerCase(), st = n.getAttribute('style') || '';
       const inner = () => walk(n);
-      if (/^h[1-6]$/.test(tag)) out += `\n\n${'#'.repeat(+tag[1])} ${inner().trim()}\n\n`;
+      const word = st.match(/mso-list:\s*\w+ level(\d+)/i);  // a list item of Word: a paragraph with its own bullet or number
+      if (word) {
+        const b = [...n.querySelectorAll('span')].find(x => /mso-list:\s*Ignore/i.test(x.getAttribute('style') || '')), mark = b?.textContent.trim() || ''; b?.remove();
+        out += `\n${IN.repeat(word[1] - 1)}${/^\d+[.)]/.test(mark) ? parseInt(mark) + '.' : /^\w+[.)]/.test(mark) ? mark : '-'} ${inner().trim()}`;
+      }
+      else if (/^h[1-6]$/.test(tag)) out += `\n\n${'#'.repeat(+tag[1])} ${inner().trim()}\n\n`;
+      else if (tag === 'div' || tag === 'tr' || tag === 'p' && (airy || parseFloat(n.style.marginBottom) === 0)) {  // one line, with no space after it
+        const t = inner(); out += (!out || /\n[ \t]*$/.test(out) ? '' : '\n') + t + (!t || t.endsWith('\n') ? '' : '\n');
+      }
       else if (tag === 'p') out += `\n\n${inner().trim()}\n\n`;
-      else if (tag === 'div' || tag === 'tr') out += `\n${inner().trim()}\n`;
       else if (tag === 'br') out += '\n';
       else if (tag === 'hr') out += '\n\n---\n\n';
       else if (tag === 'ul' || tag === 'ol') {
-        let i = 0;
-        out += '\n\n' + [...n.children].filter(c => c.nodeName === 'LI').map(li => `${tag === 'ol' ? `${++i}.` : '-'} ${walk(li).trim()}`).join('\n') + '\n\n';
+        let i = (n.getAttribute('start') || 1) - 1;
+        const rows = [...n.children].map(c => /^[UO]L$/.test(c.nodeName) ? walk({ childNodes: [c] }).trim().replace(/^/gm, IN)  // Google Docs puts a list in a list next to its item
+          : c.nodeName !== 'LI' ? '' : `${tag === 'ol' ? `${++i}.` : '-'} ${walk(c).trim().replace(/\n+(?=\u0001*(?:-|\d+\.) )/g, '\n' + IN).replace(/\n{2,}/g, '\n')}`).filter(Boolean);
+        out += '\n\n' + rows.join('\n') + '\n\n';
+      }
+      else if (tag === 'table' && !n.querySelector('table') && n.rows.length > 1 && Math.max(...[...n.rows].map(r => r.cells.length)) > 1) {
+        const rows = [...n.rows].map(r => `| ${[...r.cells].map(c => walk(c).trim().replace(/\s+/g, ' ').replace(/\|/g, '\\|')).join(' | ')} |`);
+        rows.splice(1, 0, '|' + ' --- |'.repeat(n.rows[0].cells.length)); out += '\n\n' + rows.join('\n') + '\n\n';
       }
       else if (tag === 'blockquote') out += '\n\n' + inner().trim().split('\n').map(l => '> ' + l).join('\n') + '\n\n';
       else if (tag === 'pre') out += '\n\n```\n' + n.textContent.replace(/\n$/, '') + '\n```\n\n';
       else if (tag === 'code') out += '`' + n.textContent + '`';
       else if (tag === 'a' && /^(https?:|mailto:)/.test(n.getAttribute('href') || '')) out += `[${inner().trim()}](${n.getAttribute('href')})`;
-      else if (tag === 'b' || tag === 'strong' || /font-weight:\s*(bold|[6-9]00)/i.test(st)) out += wrap(inner(), '**');
-      else if (tag === 'i' || tag === 'em' || /font-style:\s*italic/i.test(st)) out += wrap(inner(), '_');
-      else if (tag === 'td' || tag === 'th') out += inner().trim() + ' | ';
-      else out += inner();
+      else if (tag === 'td' || tag === 'th') out += inner().trim() + (n.nextElementSibling ? ' | ' : '');
+      else {
+        const b = styled(n, 'font-weight', /^(b|strong)$/, /bold|[6-9]00/) && !n.parentElement.closest('[data-b], h1, h2, h3, h4, h5, h6, th'),
+          i = styled(n, 'font-style', /^(i|em)$/, /italic/) && !n.parentElement.closest('[data-i]');
+        if (b) n.dataset.b = 1;
+        if (i) n.dataset.i = 1;
+        let t = inner(); if (i) t = wrap(t, '_'); if (b) t = wrap(t, '**'); out += t;
+      }
     }
     return out;
   };
-  return walk(doc.body).replace(/ \| \n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return walk(doc.body).replace(/[ \t\u00a0]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/\u0001/g, '    ').trim();
 }
 const richPaste = e => { const html = e.clipboardData.getData('text/html'); return html && RICH.test(html) && !OURS.test(html) ? htmlToMarkdown(html) : null; };
 editor.addEventListener('paste', e => {
+  const url = e.clipboardData.getData('text/plain').trim(), x = /^(https?:\/\/|mailto:)\S+$/.test(url) && selLines(), words = x ? x.t.slice(x.a, x.b) : '';
+  if (words.trim() && !/\n|^https?:/.test(words)) {  // a link on the selected words
+    const i = x.a + words.search(/\S/), j = i + words.trim().length;
+    e.preventDefault(); editText([[j, j, `](${url.replace(/\(/g, '%28').replace(/\)/g, '%29')})`, 1], [i, i, '[', -1]]);
+    const end = j + url.replace(/[()]/g, '%28').length + 4; return mapSel(end, end);
+  }
+  if (copied.raw && e.clipboardData.getData('text/plain') === copied.text) { e.preventDefault(); return tracking() ? insert(copied.text) : insertRaw(copied.raw); }
   const md = richPaste(e); if (md === null) return;
-  e.preventDefault();
-  if (tracking()) { pushUndo(); trackedInsert(md); onEdited(); } else document.execCommand('insertText', false, md);
+  e.preventDefault(); insert(md);
 });
+async function pastePlain() {
+  const text = (await readClipboard()).text.replace(/\r\n?/g, '\n');
+  if (inField()) document.execCommand('insertText', false, text); else if (text && selLines()) insert(text);
+}
+
+/* copy and cut: other apps get clean text, with its formatting and without the Markdown marks. Comments and tracked changes go with the text that you move */
+let copied = {};
+const clean = text => { const html = mdToHtml(text); return !text.includes('\n') && /^<p>[^<]*<\/p>$/.test(html) ? '' : html.replace(/^<p>((?:(?!<p>)[\s\S])*)<\/p>$/, '$1'); };  // words without formatting: no HTML, so that they get the style of the other text
+for (const type of ['copy', 'cut']) editor.addEventListener(type, e => {
+  const sel = getSelection(); if (sel.isCollapsed || inField()) return;
+  const r = sel.getRangeAt(0), raw = rawOf(r), text = plain(raw), html = clean(text), marks = raw !== text;
+  e.preventDefault(); e.clipboardData.setData('text/plain', text);
+  if (html) { if (native) setTimeout(() => call('copy', { html, text })); else e.clipboardData.setData('text/html', html); }  // WebKit adds colors and fonts to the HTML of a page, the Mac app does not
+  copied = { text, raw: type === 'cut' ? raw : text };
+  if (type === 'copy') return;
+  if (!marks || tracking()) return replaceHit(r, '');
+  pushUndo(); lastUndo = 0; r.deleteContents(); editor.querySelectorAll('mark, .tc').forEach(m => { if (!m.textContent) m.remove(); }); editor.normalize(); onEdited();
+});
+function insertRaw(raw) {  // text that can have comments and tracked changes
+  const r = getSelection().getRangeAt(0), n = r.startContainer;
+  if (raw === plain(raw) || (n.nodeType === 3 ? n.parentElement : n).closest('mark, .tc')) return insert(plain(raw));  // a comment cannot be in a comment
+  pushUndo(); lastUndo = 0;
+  const at = '\ue000'; r.deleteContents(); r.insertNode(document.createTextNode(at));
+  const [before, after] = serialize().split(at); renderEditor(before + raw); const end = editor.textContent.length; renderEditor(before + raw + after);
+  editor.focus(); setCaretOffset(end); onEdited();
+}
 
 async function copyForEmail() {
   const sel = getSelection(), part = mode === 'write' && sel.rangeCount && !sel.isCollapsed && editor.contains(sel.anchorNode);
-  let raw;
-  if (part) { const div = document.createElement('div'); div.append(sel.getRangeAt(0).cloneContents()); raw = serialize(div); }
-  else raw = mode === 'write' ? serialize() : splitDoc(lastKnown).body;
+  const raw = part ? rawOf(sel.getRangeAt(0)) : mode === 'write' ? serialize() : splitDoc(lastKnown).body;
   const text = plain(raw).trim(), html = mdToHtml(text);
   try {
     if (native) await call('copy', { html, text });
     else await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]);
-    status(part ? 'Selection copied as clean text' : 'Copied as clean text, ready for an email');
+    status(part ? 'Selection copied as clean text' : 'Copied as clean text, ready for an email'); sendCheck(part ? sel.getRangeAt(0).cloneRange() : null);
   } catch (e) { status('Copy failed: ' + e.message, true); }
 }
 $('#copyBtn2').addEventListener('mousedown', e => e.preventDefault());  // keep the selection
 $('#copyBtn2').onclick = copyForEmail;
+
+/* check before you send: open comments, undecided changes and words such as [date] or TBD in the text that you copied */
+const HOLES = /(?<![\p{L}\p{N}\]])\[(?![xX ]\]|\^|sic\])[^\]\n]*\p{L}[^\]\n]*\](?![(\[:])|(?<![\p{L}\p{N}])(?:TBD|TBC|TODO|TK|XX+)(?![\p{L}\p{N}])|(?<=\S[ \t]*)_{3,}|(?<=\s)\?{3,}|[Ll]orem ipsum/gu;
+let sendPart = null, sendNext = 0;  // the part that you copied; null is all the text
+function sendList() {
+  const map = textMap(), inside = q => !sendPart || (q.nodeType ? sendPart.intersectsNode(q) : sendPart.isPointInRange(q.startContainer, q.startOffset));
+  return [anchors(), [...editor.querySelectorAll('ins.tc, del.tc')].filter(e => e.nodeName === 'DEL' || tcGroup(e).length === 1),
+    [...map.text.matchAll(HOLES)].map(m => mapRange(map, m.index, m.index + m[0].length))].map(l => l.filter(inside));
+}
+function sendCheck(part = sendPart) {
+  if (part !== sendPart) { sendPart = part; sendNext = 0; }
+  const [notes, edits, holes] = mode === 'write' ? sendList() : [[], [], []], n = (l, what, more = '') => l.length ? [`${l.length} ${what}${l.length === 1 ? '' : 's'}${more}`] : [];
+  const found = [...n(notes, 'open comment'), ...n(edits, 'tracked change', ' (the copy has the new text)'), ...new Set(holes.map(r => `“${short(String(r), 24)}”`))];
+  $('#sendbar').hidden = !found.length; $('#sendbar span').textContent = found.slice(0, 5).join(', ') + (found.length > 5 ? '…' : '');
+}
+for (const b of ['#sendShow', '#sendClose']) $(b).addEventListener('mousedown', e => e.preventDefault());  // keep the selection
+$('#sendClose').onclick = () => $('#sendbar').hidden = true;
+$('#sendShow').onclick = () => {
+  const list = sendList().flat(), q = list[sendNext++ % list.length]; if (!q) return;
+  if (!q.nodeType) { setSel(q); return intoView(q); }
+  if (q.matches('mark, .pin')) showPanel(true);
+  navSet(q);
+};
 
 /* ---------- compare: another version's differences become tracked changes ---------- */
 function compareMarkup(mine, theirs) {
@@ -1217,21 +1416,23 @@ $('#compare').addEventListener('keydown', e => { if (e.key === 'Escape') $('#cmp
 document.addEventListener('keydown', e => { if (e.metaKey && e.shiftKey && !e.altKey && e.code === 'KeyC') { e.preventDefault(); copyForEmail(); } });
 
 /* ---------- marks drawn over the text (focus, style check, find); they never change the file ----------
-   The text map is the editor's visible text: deleted text and comment pins are left out. */
-function textMap() {
+   The text map is the visible text of the editor, or of a review: deleted text, comments and buttons are left out. */
+function textMap(root = editor) {
   const nodes = []; let text = '';
-  const w = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n = w.nextNode(); n; n = w.nextNode()) {
-    if (n.parentElement.closest('del.tc, .pin')) continue;
+    if (n.parentElement.closest('del, .tcdel, .pin, .cpill, .x')) continue;
     nodes.push({ node: n, start: text.length }); text += n.data;
   }
   return { text, nodes };
 }
+function nodeAt(map, pos, isEnd) {  // the first node that reaches pos
+  let i = 0, j = map.nodes.length - 1;
+  while (i < j) { const k = (i + j) >> 1, end = map.nodes[k].start + map.nodes[k].node.length; if (isEnd ? pos <= end : pos < end) j = k; else i = k + 1; }
+  return i;
+}
 function mapRange(map, start, end) {
-  const point = (pos, isEnd) => {
-    for (const e of map.nodes) if (isEnd ? pos <= e.start + e.node.length : pos < e.start + e.node.length) return [e.node, pos - e.start];
-    const last = map.nodes[map.nodes.length - 1]; return [last.node, last.node.length];
-  };
+  const point = (pos, isEnd) => { const { node, start } = map.nodes[nodeAt(map, pos, isEnd)]; return [node, Math.min(pos - start, node.length)]; };
   const r = document.createRange(); r.setStart(...point(start, false)); r.setEnd(...point(end, true));
   return r;
 }
@@ -1245,14 +1446,38 @@ function mapOffset(map, node, off) {  // a DOM point as an offset in the visible
   return acc;
 }
 const canMark = !!(window.Highlight && CSS.highlights);
+const painted = {};
 function paint(name, ranges, priority = 0) {
   if (!canMark) return;
+  // ranges move with the text when you type: if they are all at the same place, there is nothing to draw (it is the slow part in a long text)
+  const old = painted[name] || [], same = (a, b) => a.startOffset === b.startOffset && a.endOffset === b.endOffset && a.startContainer === b.startContainer && a.endContainer === b.endContainer;
+  if (old.length === ranges.length && ranges.every((r, i) => same(r, old[i]))) return;
+  painted[name] = ranges;
   if (!ranges.length) return CSS.highlights.delete(name);
   const h = new Highlight(...ranges); h.priority = priority; CSS.highlights.set(name, h);
 }
 function refreshMarks() {
   const map = mode === 'write' && editor.textContent ? textMap() : { text: '', nodes: [] };
-  focusPaint(map); stylePaint(map); posPaint(map); if (!$('#findbar').hidden) findRefresh(map);
+  mdPaint(mode === 'write' ? map : textMap(mode === 'review' ? reviewEl : $('#review > .new')));  // a review has the same look
+  focusPaint(map); stylePaint(map); posPaint(map); if (!$('#findbar').hidden) findRefresh(map); if (!$('#sendbar').hidden) sendCheck();
+}
+
+/* the look of Markdown: the marks and the link addresses are dim, so that the words stand out */
+const MD = /^(#{1,6}[ \t]+)(.*\S)|^(?:>[ \t]?)+|\[(?=[^\]\n]+\]\([^)\s]+\))|\]\([^)\s]+\)|(\*\*|__|(?<![\w*])\*(?!\*)|(?<!\w)_(?!_))(?=\S)([^\n]*?[^\s*_])(\*\*|__|\*|_(?!\w))/gm;
+function mdPaint(map) {
+  const marks = [], heads = [], add = (list, a, b) => {
+    for (let i = nodeAt(map, a); map.nodes[i]?.start < b; i++) {
+      const { node, start } = map.nodes[i]; if (node.parentElement.closest('ins, .tcins')) continue;  // a change keeps its own color
+      list.push(mapRange(map, Math.max(a, start), Math.min(b, start + node.length)));
+    }
+  };
+  for (const m of map.text.matchAll(MD)) {
+    const a = m.index, b = a + m[0].length;
+    if (m[1]) { add(marks, a, a + m[1].length); add(heads, a + m[1].length, b); }
+    else if (!m[3]) add(marks, a, b);
+    else if (m[3] === m[5]) { add(marks, a, a + m[3].length); add(marks, b - m[5].length, b); }
+  }
+  paint('md', marks, -1); paint('head', heads, -3);
 }
 
 /* focus mode: dim all but the current sentence or paragraph; the caret line stays in the middle (iA Writer, Ulysses, Bear) */
@@ -1272,8 +1497,11 @@ function focusPaint(map = textMap()) {
 function centerCaret() {
   const sel = getSelection(); if (!sel.rangeCount || !editor.contains(sel.focusNode)) return;
   const r = sel.getRangeAt(0).cloneRange(); r.collapse(false);
-  const b = r.getClientRects()[0]; if (!b) return;
-  scrollBy(0, b.top + b.height / 2 - innerHeight / 2);
+  let b = r.getClientRects()[0], down = 0;
+  if (!b) {  // an empty line: one line below the new line before it
+    const map = textMap(), c = mapOffset(map, sel.focusNode, sel.focusOffset); b = c && mapRange(map, c - 1, c).getClientRects()[0]; down = parseFloat(getComputedStyle(editor).lineHeight);
+  }
+  if (b) scrollBy(0, b.top + down + b.height / 2 - innerHeight / 2);
 }
 function toggleFocus() {
   const order = [undefined, 'sentence', 'paragraph'];
@@ -1428,14 +1656,13 @@ function closeFind() { $('#findbar').hidden = true; paint('find', []); paint('fi
 function findGo(dir) {
   const ranges = findRefresh(); if (!ranges.length) return;
   findCur = (findCur + dir + ranges.length) % ranges.length;
-  findRefresh();
-  const b = ranges[findCur].getBoundingClientRect();
-  if (b.top < 60 || b.bottom > innerHeight - 120) scrollBy({ top: b.top - innerHeight / 3, behavior: 'smooth' });
+  findRefresh(); intoView(ranges[findCur]);
 }
 function replaceHit(range, text) {
-  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
-  if (tracking()) { pushUndo(); if (text) trackedInsert(text); else trackedDeleteRange(range, 'forward'); onEdited(); }
-  else { editor.focus(); document.execCommand(text ? 'insertText' : 'delete', false, text); }
+  setSel(range);
+  if (tracking() && !text) { pushUndo(); trackedDeleteRange(range, 'forward'); return onEdited(); }
+  if (!tracking()) editor.focus();
+  if (text) insert(text); else document.execCommand('delete');
 }
 function replaceOne() {
   const ranges = findRefresh(); if (findCur < 0) return;
@@ -1446,8 +1673,7 @@ function replaceOne() {
 function replaceAll() {
   findRefresh(); const hits = [...findHits], text = $('#replIn').value;
   if (!hits.length) return;
-  if (tracking()) pushUndo();
-  for (const [a, b] of hits.reverse()) replaceHit(mapRange(textMap(), a, b), text);  // from the end, so earlier offsets stay valid
+  editText(hits.reverse().map(([a, b]) => [a, b, text]));  // from the end, so earlier offsets stay valid
   findCur = -1; findRefresh(); $('#replIn').focus();
   status(`Replaced ${hits.length}${tracking() ? ' as tracked changes' : ''}.`);
 }
@@ -1459,6 +1685,37 @@ $('#findbar').addEventListener('keydown', e => {
 $('#findPrev').onclick = () => findGo(-1); $('#findNext').onclick = () => findGo(1);
 $('#replOne').onclick = replaceOne; $('#replAll').onclick = replaceAll; $('#findClose').onclick = closeFind;
 $('#findCase').onclick = () => { prefs.findCase = !prefs.findCase; markPrefs(); findRefresh(); };
+
+const findAgain = dir => $('#findbar').hidden ? openFind() : findGo(dir);
+
+/* read aloud from the cursor, or only the selection: one sentence at a time, so that you hear what you wrote */
+let reading = null;
+const spoken = s => s.replace(/!?\[([^\]]*)\]\([^)\s]+\)/g, '$1').replace(/https?:\/\/\S+/g, 'link').replace(/^[ \t]*(?:[-*+>]|#{1,6})[ \t]+|\*\*|__|[*`~]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gmu, '');  // without the Markdown marks
+function readAloud() {
+  if (reading) return stopReading();
+  if (!handle || mode !== 'write') return status('Finish the review first.');
+  const map = textMap(), x = selLines() || { a: 0, b: 0 }, [from, to] = x.a === x.b ? [0, map.text.length] : [x.a, x.b];
+  const all = [...new Intl.Segmenter('en', { granularity: 'sentence' }).segment(map.text.slice(from, to))].map(s => [from + s.index, from + s.index + s.segment.trimEnd().length, spoken(s.segment)]).filter(s => /[\p{L}\p{N}]/u.test(s[2]));
+  let list = all.filter(s => s[1] > x.a); if (!list.length) list = all;  // the cursor is at the end: start again
+  const me = reading = {}, next = () => {
+    if (reading !== me) return;
+    if (!list.length) return stopReading();
+    const [a, b, text] = list.shift(), r = mapRange(map, a, b), u = new SpeechSynthesisUtterance(text);
+    paint('speak', [r], 1); intoView(r);
+    u.onend = next; u.onerror = stopReading; speechSynthesis.speak(u);
+  };
+  status('Reading aloud. ⌘. stops.'); next();
+}
+function stopReading() { if (!reading) return; reading = null; paint('speak', []); speechSynthesis.cancel(); status(''); }
+function intoView(r) { const b = r.getBoundingClientRect(); if (b.top < 60 || b.bottom > innerHeight - 120) scrollBy({ top: b.top - innerHeight / 3, behavior: 'smooth' }); }
+
+// ⌘-click opens a link
+editor.addEventListener('click', e => {
+  const p = e.metaKey && document.caretRangeFromPoint(e.clientX, e.clientY); if (!p) return;
+  const map = textMap(), at = mapOffset(map, p.startContainer, p.startOffset);
+  const m = [...map.text.matchAll(/\[[^\]\n]+\]\(([^)\s]+)\)|https?:\/\/[^\s<>)\]]+/g)].find(m => m.index <= at && at <= m.index + m[0].length), url = m && (m[1] || m[0]);
+  if (/^(https?|mailto):/.test(url)) { if (native) call('link', { url }); else open(url, '_blank', 'noopener'); }
+});
 
 /* paste edits: paste an edited version over the selection; only the differences become tracked changes (iA Writer "Paste Edits From") */
 async function readClipboard() {
@@ -1498,9 +1755,9 @@ function applyRevision(r, other, done, none, keep) {
   status(done);
 }
 
-/* a window with a list: past versions, writing styles, headings. Rows are [parts, action]; your selection comes back when it closes */
+/* a window with a list: drafts, past versions, writing styles, headings. Rows are [parts, action, text to search, show(word)]. Your selection comes back when it closes */
 let closePicker = null;
-function pick(title, note, rows) {
+function pick(title, note, rows, search) {
   const sel = getSelection(), r = sel.rangeCount && editor.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
   closePicker = act => {
     $('#picker').hidden = true; editor.focus({ preventScroll: true });
@@ -1508,14 +1765,21 @@ function pick(title, note, rows) {
     act?.();
   };
   $('#picker b').textContent = title; $('#picker small').textContent = note; $('#picker small').hidden = !note;
-  $('#pickList').replaceChildren(...rows.map(([parts, act]) => { const b = el('button'); b.append(...parts); b.onclick = () => closePicker(act); return b; }));
-  $('#picker').hidden = false; $('#pickList button').focus();
+  const list = rows.map(([parts, act, text, show]) => { const b = el('button'); b.append(...parts); b.onclick = () => closePicker(act); b.text = text?.toLowerCase(); b.show = show; return b; });
+  $('#pickList').replaceChildren(...list);
+  $('#pickFind').hidden = !search; $('#pickFind').placeholder = search || ''; $('#pickFind').value = '';
+  $('#picker').hidden = false; (search ? $('#pickFind') : list[0])?.focus();
 }
+$('#pickFind').addEventListener('input', () => {
+  const words = $('#pickFind').value.toLowerCase().split(/\s+/).filter(Boolean);
+  for (const b of $('#pickList').children) { b.hidden = !words.every(w => b.text.includes(w)); if (!b.hidden) b.show?.(words[0]); }
+});
 $('#pickCancel').onclick = () => closePicker();
 $('#picker').addEventListener('keydown', e => {
+  const list = [...$('#pickList').children].filter(b => !b.hidden), step = { ArrowDown: 1, ArrowUp: -1 }[e.key], i = list.indexOf(document.activeElement) + step;
   if (e.key === 'Escape') { e.preventDefault(); closePicker(); }
-  const step = { ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling' }[e.key];
-  if (step) { e.preventDefault(); document.activeElement[step]?.focus(); }
+  if (step) { e.preventDefault(); (i < 0 ? $('#pickFind') : list[i])?.focus(); }
+  if (e.key === 'Enter' && e.target === $('#pickFind')) { e.preventDefault(); list[0]?.click(); }
 });
 
 /* go to a heading (iA Writer, Ulysses) */
@@ -1531,10 +1795,10 @@ function openHeadings() {
       const r = mapRange(textMap(), start, start + 1), b = r.getBoundingClientRect(); r.collapse(true);
       getSelection().removeAllRanges(); getSelection().addRange(r);
       scrollBy({ top: b.top - innerHeight / 4, behavior: 'smooth' });
-    }]);
+    }, h[2]]);
   }
   if (!rows.length) return status('No headings. Start a line with # to make one.');
-  pick('Go to a heading', '', rows);
+  pick('Go to a heading', '', rows, 'Search');
 }
 
 /* next or previous change or comment; accept or reject and move on (Word, Google Docs) */
@@ -1591,7 +1855,8 @@ editor.addEventListener('input', () => navSet(null));
 document.addEventListener('keydown', e => {
   if (!e.metaKey || e.ctrlKey) return;
   const k = (e.altKey ? 'alt-' : '') + (e.shiftKey ? 'shift-' : '') + e.code, act = {
-    'KeyD': toggleFocus, 'alt-shift-KeyD': toggleStyle, 'KeyF': openFind, 'KeyJ': openHeadings, 'alt-shift-KeyV': pasteEdits,
+    'KeyB': () => toggleMark('**'), 'KeyI': () => toggleMark('_'), 'KeyD': toggleFocus, 'alt-shift-KeyD': toggleStyle, 'KeyF': openFind, 'KeyG': () => findAgain(1), 'shift-KeyG': () => findAgain(-1), 'alt-KeyL': readAloud, 'KeyJ': openHeadings, 'alt-shift-KeyV': pasteEdits,
+    ...(native && { 'Equal': () => textSize(1), 'shift-Equal': () => textSize(1), 'Minus': () => textSize(-1), 'Digit0': () => textSize(0) }),  // a browser has its own zoom
     'alt-ArrowDown': () => navGo(1), 'alt-ArrowUp': () => navGo(-1), 'alt-KeyA': () => navDecide(true), 'alt-KeyR': () => navDecide(false),
   }[k];
   if (act && handle) { e.preventDefault(); act(); }
@@ -1611,7 +1876,7 @@ $('#missSave').onclick = async () => {
     if (!h) return;
     const text = joinDoc(serialize(), resolvedLog);
     const w = await h.createWritable(); await w.write(text); await w.close();
-    dirty = false; await kv('handle', storable(h)); await openHandle(h, text);
+    dirty = false; await openHandle(h, text);
   } catch (e) { if (e.name !== 'AbortError') status(e.message); }
 };
 
@@ -1624,35 +1889,68 @@ async function chooseDraftsFolder() {
   if (dir) { prefs.draftsDir = dir; localStorage.setItem('prefs', JSON.stringify(prefs)); }
   return dir;
 }
+const draftsDir = async () => prefs.draftsDir || chooseDraftsFolder();
+async function openNew(name, text) {  // makes a file in the drafts folder and opens it. An empty file with that name is used again
+  const dir = await draftsDir(); if (!dir) return false;
+  await flushSave();
+  const base = `${dir}/${new Date().toLocaleDateString('sv')} ${name}`; let path = base + '.md';
+  for (let i = 2; await call('exists', { path }) && (await call('read', { path })).trim(); i++) path = `${base} ${i}.md`;
+  await call('write', { path, text }); localStorage.removeItem('chat:' + path);  // the chat of an old file with this name
+  await openPath(path, text); return true;
+}
+const newDraft = () => native ? openNew('draft', '') : pickNew();
 async function newFromClipboard() {
   if (!native) return status('New from clipboard needs the Mac app.');
   const clip = await readClipboard();
   const text = (clip.html && RICH.test(clip.html) && !OURS.test(clip.html) ? htmlToMarkdown(clip.html) : clip.text || '').replace(/\r\n?/g, '\n').trim();
   if (!text) return status('The clipboard has no text.');
-  const dir = prefs.draftsDir || await chooseDraftsFolder(); if (!dir) return;
   const words = text.split('\n')[0].replace(/[^\p{L}\p{N}\s-]/gu, ' ').trim().split(/\s+/).slice(0, 6).join('-').toLowerCase() || 'pasted';
-  const base = `${dir}/${new Date().toLocaleDateString('sv')} ${words}`;
-  let path = base + '.md';
-  for (let i = 2; await call('exists', { path }); i++) path = `${base} ${i}.md`;
-  await call('write', { path, text: text + '\n' });
-  await openPath(path);
-  status('New draft from the clipboard');
+  if (await openNew(words, text + '\n')) status('New draft from the clipboard');
+}
+async function openDrafts() {  // all drafts, the last one first. The search looks in the names and in the text
+  if (!native) return pickOpen();
+  const dir = await draftsDir(); if (!dir) return;
+  if (handle) await flushSave();
+  const files = JSON.parse(await call('drafts', { dir })).filter(f => f.path !== handle?.path).sort((a, b) => b.date - a.date), now = new Date();
+  const when = d => d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : d.toLocaleDateString([], { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() && { year: 'numeric' }) });
+  pick('Open a draft', files.length ? '' : 'There are no other drafts in your drafts folder.', files.map(f => {
+    const body = plain(splitDoc(f.text).body).trim(), name = f.path.slice(f.path.lastIndexOf('/') + 1), about = `${when(new Date(f.date))} · ${name}`, info = el('small', 'info', about);
+    const title = short(spoken(/^#/.test(body) ? body.split('\n')[0] : body.slice(0, 400)), 70) || 'Empty draft';
+    const show = word => { const i = word ? body.toLowerCase().indexOf(word) : -1; info.textContent = i < 0 ? about : short((i > 30 ? '…' : '') + body.slice(Math.max(i - 30, 0), i + 70).replace(i > 30 ? /^\S*\s+/ : '', ''), 100); };
+    const open = async () => {
+      const word = $('#pickFind').value.trim().split(/\s+/)[0].toLowerCase(); await openPath(f.path);
+      const i = mode === 'write' && word ? textMap().text.toLowerCase().indexOf(word) : -1;
+      if (i >= 0) { mapSel(i, i + word.length); intoView(getSelection().getRangeAt(0)); }  // the place that you searched
+    };
+    return [[title, info], open, name + ' ' + body, show];
+  }), 'Search in all drafts');
+}
+async function moveFile() {  // a new name or another folder; the comments, the chat and the review state stay
+  if (!native || !handle) return;
+  if (mode !== 'write' || asking || aiBusy) return status(mode === 'write' ? 'Claude is still working. Press ⌘. to stop.' : 'Finish the review first.');
+  const from = handle.path, to = await call('save', { name: handle.name, dir: fileDir() }); if (!to || to === from) return;
+  await flushSave();
+  try { await call('move', { path: from, to }); } catch (e) { return status('Move failed: ' + e.message, true); }
+  const old = localStorage.getItem('chat:' + from); localStorage.removeItem('chat:' + from); if (old) localStorage.setItem('chat:' + to, old);
+  rec.handle = { path: to }; await kv('file:' + rec.id, rec);
+  await openPath(to, lastKnown);
 }
 
 async function openVersions() {
   if (!native || !handle?.path) return status('Past versions needs the Mac app.');
   if (mode !== 'write') return status('Finish the review first.');
   let log;
-  try { log = await git('log', '--format=%h%x09%ad%x09%s', '--date=format:%Y-%m-%d %H:%M', '-n', '200', '--', handle.name); }
+  try { log = await git('-c', 'core.quotepath=off', 'log', '--follow', '--name-only', '--format=%x01%h%x09%ad%x09%s', '--date=format:%Y-%m-%d %H:%M', '-n', '200', '--', handle.name); }
   catch { return status('No past versions: this folder is not a git repo.'); }
-  const rows = log.split('\n').filter(Boolean).map(l => l.split('\t'));
+  const rows = log.split('\u0001').slice(1).map(l => [...l.split('\n')[0].split('\t'), l.trim().split('\n').pop()]);  // hash, date, message, the name of the file at that time
   if (!rows.length) return status('No past versions of this file yet.');
   pick('Past versions', 'Pick a version to see how it differs from today\'s text, as tracked changes. Accept all to restore it; Reject all to keep today\'s text.',
-    rows.map(([hash, date, subject]) => [[el('small', '', date), subject], () => compareWithVersion(hash)]));
+    rows.map(([hash, date, subject, name]) => [[el('small', '', date), subject], () => compareWithVersion(`${hash}:${name}`)]));
 }
-async function compareWithVersion(hash) {
+async function compareWithVersion(version) {
   if (editor.querySelector('ins.tc, del.tc')) return status('Accept or reject the tracked changes first.');
-  const old = await git('show', `${hash}:./${handle.name}`);
+  const old = await git('show', version);
   applyCompare(splitDoc(old).body);
   if (editor.querySelector('ins.tc, del.tc')) status('Accept all to restore that version. Reject all to keep today\'s text.');
 }
@@ -1911,7 +2209,8 @@ async function askClaude(instruction, comment) {
   if (!document.body.classList.contains('preview-final')) editor.contentEditable = 'plaintext-only';
   renderChat();
 }
-const stopClaude = () => {  // stops Ask Claude or an AI suggestion
+const stopClaude = () => {  // stops Ask Claude, an AI suggestion or the voice
+  stopReading();
   if (asking) { stopping = true; call('claudeStop'); }
   if (aiBusy) { aiStopped = true; call('aiStop'); }
 };
@@ -1951,7 +2250,7 @@ document.body.classList.toggle('native', !!native);
 document.addEventListener('keydown', e => {
   if (!e.metaKey || e.altKey || e.ctrlKey || e.shiftKey || !handle) return;
   if (e.code === 'KeyK') { e.preventDefault(); openAsk(); }
-  if (e.code === 'Period' && (asking || aiBusy)) { e.preventDefault(); stopClaude(); }
+  if (e.code === 'Period' && (asking || aiBusy || reading)) { e.preventDefault(); stopClaude(); }
 });
 
 /* ---------- AI suggestions (Mac app): a model returns a revised text; Redline shows the differences as tracked changes ---------- */
@@ -2187,27 +2486,38 @@ function posPaint(map) {
   posTimer = setTimeout(async () => {
     const seq = ++posSeq, m = textMap(), tags = await call('pos', { text: m.text });
     if (seq !== posSeq) return;  // the text changed meanwhile
-    for (const p of POS) paint('pos-' + p, tags.filter(t => t[2] === p).map(t => mapRange(m, t[0], t[1])), -1);
+    for (const p of POS) paint('pos-' + p, tags.filter(t => t[2] === p).map(t => mapRange(m, t[0], t[1])), -2);
   }, 250);
 }
 const toggleSyntax = () => { prefs.syntax = !prefs.syntax; markPrefs(); refreshMarks(); };
 
 /* ---------- export: Markdown to a clean standalone HTML file ---------- */
+const LI = /^([ \t]*)([-*+]|\d+[.)])[ \t]+(.*)$/, wide = t => t.replace(/\t/g, '    ').length;  // a list item: space, mark, text
 function mdToHtml(md) {
   const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const inline = s => {
-    const code = [];
-    s = esc(s.replace(/`([^`]+)`/g, (m, c) => `\u0000${code.push(c) - 1}\u0000`));
-    s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '<img alt="$1" src="$2">')
-      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>')
-      .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '<strong>$2</strong>')
+    const kept = [], keep = html => `\u0000${kept.push(html) - 1}\u0000`;  // code and links: the marks in them are not emphasis
+    s = esc(s.replace(/`([^`]+)`/g, (m, c) => keep(`<code>${esc(c)}</code>`))
+      .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, t, u) => keep(`<img alt="${esc(t)}" src="${esc(u)}">`))
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => keep(`<a href="${esc(u)}">`) + t + keep('</a>'))
+      .replace(/https?:\/\/[^\s<>\u0000]*[^\s<>\u0000.,;:!?'"”’)\]*_]/g, u => keep(`<a href="${esc(u)}">${esc(u)}</a>`)));
+    s = s.replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '<strong>$2</strong>')
       .replace(/(^|[^\w*])\*(?=\S)([^*]*?\S)\*/g, '$1<em>$2</em>')
       .replace(/(^|[^\w_])_(?=\S)([^_]*?\S)_(?!\w)/g, '$1<em>$2</em>')
       .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<del>$1</del>');
-    return s.replace(/\u0000(\d+)\u0000/g, (m, i) => `<code>${esc(code[i])}</code>`);
+    return s.replace(/\u0000(\d+)\u0000/g, (m, i) => kept[i]);
   };
-  const lines = md.split('\n'), out = [];
+  const lines = md.split('\n'), out = [], num = x => /\d/.test(x) ? parseInt(x) : 0;
   const isBlock = l => /^(#{1,6}\s|```|>|\s*([-*+]|\d+[.)])\s|(\*{3,}|-{3,}|_{3,})\s*$)/.test(l);
+  const isTable = i => lines[i].includes('|') && /^[\s|:-]*-[\s|:-]*$/.test(lines[i + 1] || '') && lines[i + 1].includes('|');
+  const list = rows => {  // rows are [indent, mark, text]; deeper rows are a list in the item before them
+    let html = ''; const [d, mark] = rows[0], tag = num(mark) ? 'ol' : 'ul';
+    for (let i = 0; i < rows.length;) {
+      let j = i + 1; while (j < rows.length && rows[j][0] > d) j++;
+      html += `<li>${inline(rows[i][2].replace(/^\[ \] /, '☐ ').replace(/^\[[xX]\] /, '☑ ')).replace(/\n/g, '<br>')}${j > i + 1 ? list(rows.slice(i + 1, j)) : ''}</li>`; i = j;
+    }
+    return `<${tag}${num(mark) > 1 ? ` start="${num(mark)}"` : ''}>${html}</${tag}>`;
+  };
   for (let i = 0; i < lines.length;) {
     const l = lines[i];
     if (!l.trim()) { i++; continue; }
@@ -2216,7 +2526,7 @@ function mdToHtml(md) {
       while (i < lines.length && !lines[i].startsWith('```')) body.push(lines[i++]);
       i++; out.push(`<pre><code>${esc(body.join('\n'))}</code></pre>`); continue;
     }
-    let m = l.match(/^(#{1,6})\s+(.*?)\s*#*$/);
+    const m = l.match(/^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/);
     if (m) { out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); i++; continue; }
     if (/^(\*{3,}|-{3,}|_{3,})\s*$/.test(l)) { out.push('<hr>'); i++; continue; }
     if (l.startsWith('>')) {
@@ -2224,22 +2534,39 @@ function mdToHtml(md) {
       while (i < lines.length && lines[i].startsWith('>')) body.push(lines[i++].replace(/^>\s?/, ''));
       out.push(`<blockquote>${mdToHtml(body.join('\n'))}</blockquote>`); continue;
     }
-    if ((m = l.match(/^\s*([-*+]|\d+[.)])\s+/))) {
-      const tag = /\d/.test(m[1]) ? 'ol' : 'ul', items = [];
-      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) items.push(`<li>${inline(lines[i++].replace(/^\s*([-*+]|\d+[.)])\s+/, ''))}</li>`);
-      out.push(`<${tag}>${items.join('')}</${tag}>`); continue;
+    if (LI.test(l)) {
+      const rows = [], last = {};  // last: the last number on each level
+      for (; i < lines.length; i++) {
+        const x = lines[i].match(LI), gap = rows.length && !lines[i - 1].trim();
+        if (x) {
+          const d = wide(x[1]), n = num(x[2]);
+          // a number after a bullet starts a new list. So does a number that is not the next one after an empty line: the numbers stay as you see them
+          if (rows.length && d <= rows[0][0] && (!n !== !num(rows[0][1]) || gap && n && last[d] !== n - 1)) break;
+          rows.push([d, x[2], x[3]]); last[d] = n;
+        } else if (!lines[i].trim()) { if (!LI.test(lines.slice(i).find(y => y.trim()) || '')) break; }
+        else if (!gap && /^\s/.test(lines[i])) rows.at(-1)[2] += '\n' + lines[i].trim();  // more text of the item
+        else break;
+      }
+      out.push(list(rows)); continue;
+    }
+    if (isTable(i)) {  // the styles are in the cells, because email programs remove all others
+      const row = (r, tag) => `<tr>${r.trim().replace(/^\||(?<!\\)\|$/g, '').split(/(?<!\\)\|/).map(c => `<${tag} style="border:1px solid #bbb;padding:4px 10px;text-align:left">${inline(c.trim().replace(/\\\|/g, '|'))}</${tag}>`).join('')}</tr>`;
+      const rows = [row(l, 'th')]; i += 2;
+      while (i < lines.length && lines[i].includes('|')) rows.push(row(lines[i++], 'td'));
+      out.push(`<table style="border-collapse:collapse">${rows.join('')}</table>`); continue;
     }
     const para = [];
-    while (i < lines.length && lines[i].trim() && !isBlock(lines[i])) para.push(lines[i++]);
-    out.push(`<p>${inline(para.join('\n'))}</p>`);
+    while (i < lines.length && lines[i].trim() && !isBlock(lines[i]) && !(para.length && isTable(i))) para.push(lines[i++]);
+    // a new line stays a new line ("Thanks," and your name). Not in a text with a fixed line length, such as a README
+    const fixed = para.length > 2 && para.slice(0, -1).every(x => x.length > 60 && x.length < 140);
+    out.push(`<p>${inline(para.join('\n')).replace(/\n/g, fixed ? ' ' : '<br>')}</p>`);
   }
   return out.join('\n');
 }
-async function exportHtml() {
-  if (!handle) return;
+function page() {
   const md = plain(mode === 'write' ? serialize() : splitDoc(lastKnown).body);
   const title = (md.match(/^#\s+(.+)$/m) || [, handle.name.replace(/\.\w+$/, '')])[1].trim();
-  const html = `<!DOCTYPE html>
+  return { title, html: `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -2253,19 +2580,25 @@ async function exportHtml() {
   blockquote { margin: 1.2em 0; padding-left: 1em; border-left: 3px solid #ddd; color: #555; }
   img { max-width: 100%; } a { color: #1a6fb3; } hr { border: 0; border-top: 1px solid #ddd; margin: 2.5em 0; }
   @media (prefers-color-scheme: dark) { body { color: #ddd; background: #1b1b1b; } code, pre { background: #2a2a28; } blockquote { color: #aaa; border-color: #444; } a { color: #6cb6ff; } hr { border-color: #444; } }
+  @media print { body { max-width: none; margin: 0; padding: 0; font-size: 11.5pt; } h1, h2, h3, h4 { break-after: avoid; } tr, blockquote, pre, li { break-inside: avoid; } a { color: inherit; } }
 </style>
 </head>
 <body>
 ${mdToHtml(md)}
 </body>
 </html>
-`;
+` };
+}
+async function printPage() { if (handle) { sendCheck(null); await call('print', page()); } }
+async function exportHtml() {
+  if (!handle) return;
+  const { html } = page();
   try {
     const name = handle.name.replace(/\.\w+$/, '') + '.html';
     const h = native ? await pickNative('save', name) : await showSaveFilePicker({ suggestedName: name, types: [{ description: 'HTML', accept: { 'text/html': ['.html'] } }] });
     if (!h) return;
     const w = await h.createWritable(); await w.write(html); await w.close();
-    status('Exported ' + h.name);
+    status('Exported ' + h.name); sendCheck(null);
   } catch (e) { if (e.name !== 'AbortError') status('Export failed: ' + e.message, true); }
 }
 $('#exportBtn').onclick = exportHtml;
@@ -2275,7 +2608,7 @@ async function pickNative(op, name) { const path = await call(op, { name }); ret
 async function pickOpen() {
   try {
     const h = native ? await pickNative('open') : (await showOpenFilePicker({ types }))[0];
-    if (h) { await kv('handle', storable(h)); await openHandle(h); }
+    if (h) await openHandle(h);
   } catch (e) { if (e.name !== 'AbortError') status(e.message); }
 }
 async function pickNew() {
@@ -2283,20 +2616,27 @@ async function pickNew() {
     const h = native ? await pickNative('save', 'draft.md') : await showSaveFilePicker({ suggestedName: 'draft.md', types });
     if (!h) return;
     const w = await h.createWritable(); await w.write(''); await w.close();
-    await kv('handle', storable(h)); await openHandle(h, '');
+    await openHandle(h, '');
   } catch (e) { if (e.name !== 'AbortError') status(e.message); }
 }
+// a file that you drop on the window opens. The Mac app does this in main.swift, because the page does not get the path
+for (const type of ['dragover', 'drop']) addEventListener(type, async e => {
+  if (native || !e.dataTransfer.types.includes('Files')) return;
+  e.preventDefault(); if (type === 'dragover') return;
+  const h = await e.dataTransfer.items[0].getAsFileSystemHandle?.(); if (h) openHandle(h);
+});
 $('#openBtn').onclick = $('#openBtn2').onclick = pickOpen;
-$('#newBtn2').onclick = pickNew;
+$('#newBtn2').onclick = newDraft; if (native) $('#newBtn2').textContent = 'New draft';
 
-(async () => {
+async function openLast() {  // at the start
   if (!window.showOpenFilePicker && !native) { $('#emptymsg').textContent = 'This editor needs Chrome, Edge or Arc (File System Access API).'; return; }
   const h = revive(await kv('handle').catch(() => null));
-  if (!h || handle) return; // a file opened from Finder wins
-  if (await h.queryPermission({ mode: 'readwrite' }) === 'granted') return handle || openHandle(h);
+  if (!h || wanted) return; // a file opened from Finder wins
+  if (await h.queryPermission({ mode: 'readwrite' }) === 'granted') return wanted || openHandle(h);
   const b = $('#reopenBtn'); b.hidden = false; b.textContent = 'Reopen ' + h.name;
   b.onclick = async () => { if (await h.requestPermission({ mode: 'readwrite' }) === 'granted') openHandle(h); };
-})();
+}
+openLast();
 </script>
 </body>
 </html>

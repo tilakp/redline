@@ -9,6 +9,8 @@ import FoundationModels
 import UniformTypeIdentifiers
 import WebKit
 
+let testing = ProcessInfo.processInfo.environment["REDLINE_TEST_JS"] != nil  // a test run: see test/run.sh
+
 /// Serves the bundled index.html at redline://app/, a stable origin so IndexedDB and localStorage persist.
 final class PageScheme: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
@@ -39,12 +41,12 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
         do {
             switch op {
             case "stat":
-                let date = try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date
+                let date = try FileManager.default.attributesOfItem(atPath: realFile(path).path)[.modificationDate] as? Date
                 replyHandler((date ?? .distantPast).timeIntervalSince1970 * 1000, nil)
             case "read":
                 replyHandler(try String(contentsOfFile: path, encoding: .utf8), nil)
             case "write":
-                try (body["text"] as? String ?? "").write(toFile: path, atomically: true, encoding: .utf8)
+                try save(body["text"] as? String ?? "", to: realFile(path))
                 replyHandler(true, nil)
             case "open":
                 let panel = NSOpenPanel()
@@ -54,8 +56,37 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
                 let panel = NSSavePanel()
                 let name = body["name"] as? String ?? "draft.md"
                 panel.nameFieldStringValue = name
+                if let dir = body["dir"] as? String { panel.directoryURL = URL(fileURLWithPath: dir); panel.prompt = "Move" }  // Rename or Move
                 panel.allowedContentTypes = name.hasSuffix(".html") ? [.html] : markdown
                 run(panel) { replyHandler($0, nil) }
+            case "move":  // the save window has asked before it replaces a file
+                let to = body["to"] as? String ?? ""
+                if rename(path, to) != 0 {
+                    guard errno == EXDEV else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                    if FileManager.default.fileExists(atPath: to) { try FileManager.default.removeItem(atPath: to) }  // another disk
+                    try FileManager.default.moveItem(atPath: path, toPath: to)
+                }
+                replyHandler(true, nil)
+            case "drafts":  // the text files in a folder and its subfolders, as JSON: path, date, text
+                let dir = body["dir"] as? String ?? ""
+                DispatchQueue.global().async {
+                    let files = FileManager.default.enumerator(atPath: dir)
+                    var out: [[String: Any]] = []
+                    while let name = files?.nextObject() as? NSString, out.count < 2000 {
+                        if name.lastPathComponent.hasPrefix(".") { files?.skipDescendants(); continue }
+                        let info = files?.fileAttributes, path = dir + "/" + (name as String)
+                        guard ["md", "markdown", "txt"].contains(name.pathExtension.lowercased()), info?[.size] as? Int ?? 0 < 1_000_000,
+                              let text = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
+                        out.append(["path": path, "date": (info?[.modificationDate] as? Date ?? .distantPast).timeIntervalSince1970 * 1000, "text": text])
+                    }
+                    let json = (try? JSONSerialization.data(withJSONObject: out)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+                    DispatchQueue.main.async { replyHandler(json, nil) }
+                }
+            case "print":
+                printer = PagePrinter(body["html"] as? String ?? "", title: body["title"] as? String ?? "Redline", window: window, pdf: body["pdf"] as? String, done: { replyHandler(true, nil) })
+            case "link":
+                if let url = URL(string: body["url"] as? String ?? ""), ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
+                replyHandler(true, nil)
             case "copy":  // rich text for Mail, Outlook, Word, with plain text as fallback
                 let board = NSPasteboard.general
                 board.clearContents()
@@ -69,7 +100,10 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
                 replyHandler(FileManager.default.fileExists(atPath: path), nil)
             case "opened":
                 // test files do not go into the user's Open Recent list
-                if ProcessInfo.processInfo.environment["REDLINE_TEST_JS"] == nil { NSDocumentController.shared.noteNewRecentDocumentURL(URL(fileURLWithPath: path)) }
+                if !testing { NSDocumentController.shared.noteNewRecentDocumentURL(URL(fileURLWithPath: path)) }
+                replyHandler(true, nil)
+            case "clearUndo":  // the page changed the text itself: the undo steps of the web view no longer fit
+                window?.contentView?.undoManager?.removeAllActions()
                 replyHandler(true, nil)
             case "folder":
                 let panel = NSOpenPanel()
@@ -147,6 +181,21 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
         }
     }
 
+    private func realFile(_ path: String) -> URL { URL(fileURLWithPath: path).resolvingSymlinksInPath() }  // a link stays a link
+
+    /// The new text takes the place of the old file in one step, and the Finder tags, the creation date and the permissions stay.
+    private func save(_ text: String, to file: URL) throws {
+        let data = Data(text.utf8), files = FileManager.default
+        do {
+            let dir = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: file, create: true)
+            defer { try? files.removeItem(at: dir) }
+            let new = dir.appendingPathComponent(file.lastPathComponent)
+            try data.write(to: new)
+            _ = try files.replaceItemAt(file, withItemAt: new)
+        } catch { try data.write(to: file, options: .atomic) }  // a new file, or a disk that cannot do this
+    }
+
+    private var printer: PagePrinter?
     private var claude: Process?
     private var aiProc: Process?
     private var aiTask: Task<Void, Never>?
@@ -245,9 +294,55 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
     }
 }
 
+/// Prints the clean page (the same HTML as the export). The print window of macOS can also save it as a PDF.
+@MainActor final class PagePrinter: NSObject, WKNavigationDelegate {
+    private let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 595, height: 842))
+    private let title: String, pdf: String?, done: () -> Void
+    private weak var window: NSWindow?
+
+    init(_ html: String, title: String, window: NSWindow?, pdf: String?, done: @escaping () -> Void) {
+        (self.title, self.window, self.pdf, self.done) = (title, window, pdf, done)
+        super.init()
+        web.navigationDelegate = self
+        web.appearance = NSAppearance(named: .aqua)  // black on white, also in the dark theme
+        web.loadHTMLString(html, baseURL: nil)
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+        (info.topMargin, info.bottomMargin, info.leftMargin, info.rightMargin) = (64, 64, 72, 72)
+        if let pdf {  // the tests save a PDF without a window
+            info.jobDisposition = .save
+            info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = URL(fileURLWithPath: pdf)
+        }
+        let op = web.printOperation(with: info)
+        op.view?.frame = web.bounds
+        op.jobTitle = title
+        op.showsPrintPanel = pdf == nil
+        op.showsProgressPanel = pdf == nil
+        if let window { op.runModal(for: window, delegate: self, didRun: #selector(finished), contextInfo: nil) }
+    }
+    @objc func finished(_ op: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) { done() }
+}
+
+/// A file that you drop on the window opens in the editor. Without this, WebKit shows the file in place of the editor, or puts its path in the text.
+final class EditorView: WKWebView {
+    var openFile: (String) -> Void = { _ in }
+    private func file(_ drag: NSDraggingInfo) -> URL? {
+        (drag.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first
+    }
+    override func draggingEntered(_ drag: NSDraggingInfo) -> NSDragOperation { file(drag) == nil ? super.draggingEntered(drag) : .copy }
+    override func draggingUpdated(_ drag: NSDraggingInfo) -> NSDragOperation { file(drag) == nil ? super.draggingUpdated(drag) : .copy }
+    override func prepareForDragOperation(_ drag: NSDraggingInfo) -> Bool { file(drag) != nil || super.prepareForDragOperation(drag) }
+    override func performDragOperation(_ drag: NSDraggingInfo) -> Bool {
+        guard let file = file(drag) else { return super.performDragOperation(drag) }
+        openFile(file.path)
+        return true
+    }
+}
+
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSMenuDelegate {
     var window: NSWindow!
-    var webView: WKWebView!
+    var webView: EditorView!
     let bridge = Bridge()
     var loaded = false
     var pending: [String] = []   // files opened from Finder before the page was ready
@@ -258,10 +353,11 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
         UserDefaults.standard.register(defaults: ["WebContinuousSpellCheckingEnabled": true, "WebGrammarCheckingEnabled": true])
         let config = WKWebViewConfiguration()
         // test runs get their own empty storage, so they never touch the user's settings or last file
-        if ProcessInfo.processInfo.environment["REDLINE_TEST_JS"] != nil { config.websiteDataStore = .nonPersistent() }
+        if testing { config.websiteDataStore = .nonPersistent() }
         config.setURLSchemeHandler(PageScheme(), forURLScheme: "redline")
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "redline")
-        webView = WKWebView(frame: .zero, configuration: config)
+        webView = EditorView(frame: .zero, configuration: config)
+        webView.openFile = { [weak self] in self?.open($0) }
         webView.navigationDelegate = self
         webView.isInspectable = true
         webView.setValue(false, forKey: "drawsBackground")
@@ -272,6 +368,7 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.contentView = webView
+        window.makeFirstResponder(webView)
         window.center()
         window.setFrameAutosaveName("Redline")
         window.tabbingMode = .disallowed
@@ -283,6 +380,7 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
 
         buildMenu()
         webView.load(URLRequest(url: URL(string: "redline://app/index.html")!))
+        if testing { return window.orderBack(nil) }  // a test does not take your focus
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
@@ -293,6 +391,11 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
         pending = []
         // Debug entry point: REDLINE_TEST_JS="<async JS body>" runs it in the page, prints the result, and quits.
         if let script = ProcessInfo.processInfo.environment["REDLINE_TEST_JS"] {
+            // an undo step ends with the event that made it: empty events do here what key presses do in normal use
+            Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
+                let event = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0)
+                DispatchQueue.main.async { NSApp.postEvent(event!, atStart: false) }
+            }
             webView.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
                 switch result {
                 case .success(let value): print("RESULT", value)
@@ -302,6 +405,14 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             }
         }
     }
+
+    /// The editor never leaves the window, for example when you drop a web link on it.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(action.request.url?.scheme == "redline" ? .allow : .cancel)
+    }
+
+    /// macOS can stop the web process, for example when memory is low. Load the page again: it opens the last file, with the cursor where it was.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
 
     func application(_ app: NSApplication, open urls: [URL]) {
         urls.map(\.path).forEach(open)
@@ -330,8 +441,16 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
         }
     }
 
-    @objc func newFile() { js("await pickNew()") }
+    @objc func newDraft() { js("await newDraft()") }
+    @objc func openDrafts() { js("await openDrafts()") }
     @objc func openFile() { js("await pickOpen()") }
+    @objc func moveFile() { js("await moveFile()") }
+    @objc func printPage() { js("await printPage()") }
+    @objc func readAloud() { js("readAloud()") }
+    @objc func pastePlain() { js("await pastePlain()") }
+    @objc func findNext() { js("findAgain(1)") }
+    @objc func findPrevious() { js("findAgain(-1)") }
+    @objc func help() { NSWorkspace.shared.open(URL(string: "https://github.com/tilakp/redline#features")!) }
     @objc func exportHTML() { js("await exportHtml()") }
     @objc func toggleComments() { js("toggleComments()") }
     @objc func toggleTrack() { js("toggleTrack()") }
@@ -371,6 +490,11 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
     @objc func focusMode() { js("toggleFocus()") }
     @objc func styleCheck() { js("toggleStyle()") }
     @objc func styleWords() { js("editStyleWords()") }
+    @objc func bold() { js("toggleMark('**')") }
+    @objc func italic() { js("toggleMark('_')") }
+    @objc func biggerText() { js("textSize(1)") }
+    @objc func smallerText() { js("textSize(-1)") }
+    @objc func defaultText() { js("textSize(0)") }
     @objc func nextChange() { js("navGo(1)") }
     @objc func previousChange() { js("navGo(-1)") }
     @objc func acceptNext() { js("navDecide(true)") }
@@ -415,14 +539,18 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             item("Quit Redline", #selector(NSApplication.terminate(_:)), "q"),
         ])
         menu("File", [
-            item("New…", #selector(newFile), "n"),
+            item("New Draft", #selector(newDraft), "n"),
             item("New from Clipboard", #selector(newFromClipboard), "n", [.command, .shift]),
-            item("Open…", #selector(openFile), "o"),
+            item("Open Draft…", #selector(openDrafts), "o", [.command, .shift]),
+            item("Open File…", #selector(openFile), "o"),
             recent,
             .separator(),
+            item("Rename or Move…", #selector(moveFile), ""),
             item("Past Versions…", #selector(versions), ""),
             item("Compare with Another Version…", #selector(compare), ""),
+            .separator(),
             item("Export HTML…", #selector(exportHTML), "e"),
+            item("Print or Save as PDF…", #selector(printPage), "p"),
             .separator(),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
             .separator(),
@@ -435,12 +563,25 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             item("Cut", #selector(NSText.cut(_:)), "x"),
             item("Copy", #selector(NSText.copy(_:)), "c"),
             item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Paste as Plain Text", #selector(pastePlain), "v", [.command, .shift]),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
             item("Copy for Email", #selector(copyForEmail), "c", [.command, .shift]),
             item("Paste Edits", #selector(pasteEdits), "v", [.command, .option, .shift]),
             .separator(),
             item("Find and Replace…", #selector(find), "f"),
+            item("Find Next", #selector(findNext), "g"),
+            item("Find Previous", #selector(findPrevious), "g", [.command, .shift]),
+            .separator(),
             spelling,
+            item("Read Aloud", #selector(readAloud), "l", [.command, .option]),
+        ])
+        menu("Format", [
+            item("Bold", #selector(bold), "b"),
+            item("Italic", #selector(italic), "i"),
+            .separator(),
+            item("Bigger Text", #selector(biggerText), "+"),
+            item("Smaller Text", #selector(smallerText), "-"),
+            item("Default Text Size", #selector(defaultText), "0"),
         ])
         let down = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!)), up = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
         menu("Review", [
@@ -474,6 +615,8 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Zoom", #selector(NSWindow.performZoom(_:)), ""),
         ])
+        menu("Help", [item("Redline Help", #selector(help), "?")])  // macOS adds a search field that finds each command
+        NSApp.helpMenu = main.items.last?.submenu
         NSApp.mainMenu = main
     }
 }

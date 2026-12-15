@@ -8,6 +8,10 @@ const fake = {
 };
 native.postMessage = m => { if (!fake[m.op]) return real(m); asked.push(m); return Promise.resolve().then(() => fake[m.op](m)); };
 
+// no sound: the voice is a list of sentences, and the real voice does not accept this class
+const said = []; let speak = u => { said.push(u.text.trim()); Promise.resolve().then(() => u.onend()); };
+Object.defineProperty(window, 'speechSynthesis', { value: { speak: u => speak(u), cancel() {} } }); window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+
 let count = 0; const bad = [];
 const is = (name, got, want = true) => {
   count++; const a = JSON.stringify(got), b = JSON.stringify(want);
@@ -27,6 +31,16 @@ function select(words, caretAtEnd) {
   editor.focus(); getSelection().removeAllRanges(); getSelection().addRange(r);
 }
 const type = text => { if (tracking()) { pushUndo(); trackedInsert(text); onEdited(); } else document.execCommand('insertText', false, text); };
+const key = (k, shiftKey = false) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, shiftKey, bubbles: true, cancelable: true }));
+const paste = (text, html = '') => { const d = new DataTransfer(); d.setData('text/plain', text); d.setData('text/html', html); editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); };
+const pause = () => new Promise(f => setTimeout(f, 100));  // between two actions: each action is one undo step
+// the text with the cursor as "|", or with the selection in ⟦ ⟧
+async function set(text) {
+  const raw = text.replace(/[|⟦⟧]/g, ''), a = text.search(/[|⟦]/), b = text.includes('⟧') ? text.indexOf('⟧') - 1 : a;
+  await open(`set-${++files}.md`, raw); editor.focus(); if (raw) mapSel(a, b);
+}
+const get = () => { const { t, a, b } = selLines(); return t.slice(0, a) + (a === b ? '|' : `⟦${t.slice(a, b)}⟧`) + t.slice(b); };
+let files = 0;
 const changes = () => [...editor.querySelectorAll('ins.tc, del.tc')];
 const mail = 'Hi Tom,\n\nThe trade show are on 9 June. Dana needs 3 people.\n\nThanks,\nSam\n';
 
@@ -72,6 +86,13 @@ async function run() {
     is('your text comes back', [mode, await disk(p), $('#banner').hidden], ['write', 'One. Two.\n', true]);
   });
 
+  await test('the look of Markdown', async () => {
+    const drawn = name => [...CSS.highlights.get(name) || []].map(String), path = await open('look.md', '# Plan for March\n\nSee [the plan](https://example.com) and **two** more_or_less words.\n');
+    const marks = ['# ', '[', '](https://example.com)', '**', '**']; is('while you write', [drawn('head'), drawn('md')], [['Plan for March'], marks]);
+    await put(path, (await disk(path)).replace('March', 'April')); await poll(); is('the same in a review, but a change keeps its colors', [mode, drawn('head'), drawn('md')], ['review', ['Plan for '], marks]);
+    await finishReview('a'); is('after it', drawn('head'), ['Plan for April']);
+  });
+
   await test('moved file', async () => {
     await open('moved.md', 'Text.\n'); await git('add', 'moved.md'); await git('commit', '-qm', 'add'); await git('mv', 'moved.md', 'moved-2.md'); await poll();
     is('a warning shows', $('#missing').hidden, false);
@@ -82,6 +103,64 @@ async function run() {
     await put(`${DIR}/moved.md`, 'Another text.\n'); await poll(); await until(() => !busy);
     is('a different file is back: no text is lost', [await disk(`${DIR}/moved.md`), getBackup().text], ['Another text.\n', 'Text. More. Mine.\n']);
     $('#discardBtn').click();
+  });
+
+  await test('typing', async () => {
+    const enter = () => key('Enter'), tab = () => key('Tab'), back = () => key('Tab', true), bold = () => toggleMark('**'), italic = () => toggleMark('_');
+    for (const [name, before, act, after] of [
+      ['a bullet', '- one|\n', enter, '- one\n- |\n'], ['a nested bullet', '- a\n    * b|\n', enter, '- a\n    * b\n    * |\n'], ['a checkbox', '- [x] done|\n', enter, '- [x] done\n- [ ] |\n'], ['a quote', '> a|\n', enter, '> a\n> |\n'],
+      ['a number', '1. one|\n2. two\n3. three\n\nEnd\n', enter, '1. one\n2. |\n3. two\n4. three\n\nEnd\n'], ['a number, not in order', '9. one|\n    - a\n10. two\n12. x\n', enter, '9. one\n10. |\n    - a\n11. two\n12. x\n'],
+      ['an empty item ends the list', '- one\n- |\n', enter, '- one\n|\n'], ['the end of a file with no new line', '- one\n- |', enter, '- one\n|'], ['the cursor in the mark', '-| one\n', enter, '-\n| one\n'],
+      ['text', 'One| two\n', enter, 'One\n| two\n'], ['an empty file', '|', enter, '\n|'], ['a selection', 'One ⟦two\nthree⟧ four\n', enter, 'One \n| four\n'],
+      ['Tab', '- one\n- t|wo\n', tab, '- one\n    - t|wo\n'], ['⇧Tab', '- one\n  - t|wo\n', back, '- one\n- t|wo\n'], ['Tab, more items', '- a\n⟦- b\n- c⟧\n', tab, '- a\n    ⟦- b\n    - c⟧\n'], ['Tab in text', 'a|b\n', tab, 'a\t|b\n'],
+      ['bold', 'one ⟦two⟧ three\n', bold, 'one **⟦two⟧** three\n'], ['bold off', 'one **⟦two⟧** three\n', bold, 'one ⟦two⟧ three\n'], ['the word at the cursor', 'one tw|o three\n', bold, 'one **tw|o** three\n'], ['no word', 'one | three\n', bold, 'one **|** three\n'],
+      ['each line', '⟦# Title\n\n- one\n- two⟧\n', bold, '# **⟦Title**\n\n- **one**\n- **two⟧**\n'], ['each line, off', '# **⟦Title**\n\n- **one**\n- **two⟧**\n', bold, '# ⟦Title\n\n- one\n- two⟧\n'], ['bold words in it', '⟦One **two** three⟧ four\n', bold, '**⟦One two three⟧** four\n'],
+      ['italic in bold', 'one **⟦two⟧** three\n', italic, 'one **_⟦two⟧_** three\n'], ['italic with a star, off', 'one *⟦two⟧* three\n', italic, 'one ⟦two⟧ three\n'], ['three stars, off', '***⟦two⟧***\n', bold, '*⟦two⟧*\n'],
+      ['a link on the selected words', 'See ⟦the plan ⟧now\n', () => paste('https://example.com/a_(b)'), 'See [the plan](https://example.com/a_%28b%29)| now\n'],
+      ['rich text', 'A | c\n', () => paste('x', '<p>One</p><ul><li>two</li></ul>'), 'A One\n\n- two| c\n'],
+    ]) { await set(before); act(); is(name, [get(), editor.querySelectorAll('div').length], [after, 0]); }
+    await open('marks.md', '1. one\n2. We {==ship==}{>>When?<<} it.\n'); select('ship'); bold(); is('bold in a comment', serialize(), '1. one\n2. We {==**ship**==}{>>When?<<} it.\n');
+    select('one', true); enter(); is('the comment stays when the numbers change', serialize(), '1. one\n2. \n3. We {==**ship**==}{>>When?<<} it.\n');
+    prefs.track = true; await set('1. one|\n2. two\n'); enter(); type('new'); is('with Track changes', serialize(), '1. one{++\n2. new++}\n2. two\n'); prefs.track = false;
+    await open('lines.md', 'First.\n'); select('First.', true); enter(); enter(); type('## Costs'); openHeadings(); is('a heading that you just typed', $('#pickList').textContent, 'Costs'); closePicker();
+  });
+
+  await test('undo', async () => {
+    await set('1. one|\n2. two\n'); type(' more'); await pause(); mapSel(3, 3); mapSel(11, 11); key('Enter'); await pause(); const after = serialize();
+    editUndo(); await pause(); is('Return in a list is one step', [after, serialize()], ['1. one more\n2. \n3. two\n', '1. one more\n2. two\n']);
+    editUndo(); await pause(); is('then the typed text', serialize(), '1. one\n2. two\n'); editRedo(); await pause(); editRedo(); await pause(); is('redo', serialize(), after);
+    await open('next.md', 'Other.\n'); select('Other.', true); type(' x'); await pause(); editUndo(); await pause(); editUndo(); await pause(); is('the steps of the last file are gone', serialize(), 'Other.\n'); editRedo(); await pause(); editRedo(); await pause(); is('also for redo', serialize(), 'Other. x\n');
+    await set('⟦- **one**\n- two⟧\n'); toggleMark('**'); await pause(); editUndo(); await pause(); is('bold on two lines is one step', serialize(), '- **one**\n- two\n');
+  });
+
+  await test('a save keeps the tags and the date of the file', async () => {
+    const sh = command => real({ op: 'git', dir: DIR, args: ['-c', `alias.sh=!${command}`, 'sh'] });  // git can start a command
+    await put(`${DIR}/real.md`, 'One.\n'); await sh('ln -s real.md link.md; xattr -w com.apple.metadata:_kMDItemUserTags "(Red)" real.md; chmod 640 real.md; touch -t 202501021000 real.md');
+    await openPath(`${DIR}/link.md`); select('One.', true); type(' Two.'); await flushSave();
+    is('also through a link', (await sh('readlink link.md; cat real.md; stat -f "%SB %Sp" -t %Y real.md; xattr real.md')).split('\n').slice(0, 4), ['real.md', 'One. Two.', '2025 -rw-r-----', 'com.apple.metadata:_kMDItemUserTags']);
+    const day = await real({ op: 'stat', path: `${DIR}/link.md` }); is('the date of the last change', Math.abs(Date.now() - day) < 60000);
+  });
+
+  await test('the start of the app', async () => {
+    const last = await open('last.md', 'Last.\n'), path = `${DIR}/finder.md`; await put(path, 'Finder.\n');
+    wanted = null; await Promise.all([openPath(path), openLast()]); is('a file from Finder wins', handle.name, 'finder.md');
+    await openPath(last); wanted = null; await Promise.all([openLast(), openPath(path)]); is('also if it comes later', handle.name, 'finder.md');
+    wanted = null; await openLast(); await opening; is('without a file from Finder', handle.name, 'finder.md');
+  });
+
+  await test('a file that cannot open', async () => {
+    const a = await open('stays.md', 'One.\n'); select('One.', true); type(' Two.');
+    for (const name of ['old.txt', 'not-there.md', '.git']) {
+      await openPath(`${DIR}/${name}`); is(`${name}: your file stays open`, [handle.name, document.title, $('#status').textContent.split(name).length - 1], ['stays.md', 'stays.md · Redline', 1]);
+    }
+    is('your text is saved', await disk(a), 'One. Two.\n'); type(' Three.'); await flushSave(); is('also the next words', await disk(a), 'One. Two. Three.\n');
+    is('the file at the next start', (await kv('handle')).path, a);
+  });
+
+  await test('the cursor is where you stopped', async () => {
+    const a = await open('stop-a.md', 'One.\n\nTwo.\n'), b = await open('stop-b.md', 'Other.\n'); await openPath(a); is('a new file', get(), '|One.\n\nTwo.\n');
+    select('One.', true); type(' More.'); await flushSave(); await openPath(b); await openPath(a); is('the same place', [get(), document.activeElement.id], ['One. More.|\n\nTwo.\n', 'editor']);
+    await put(a, 'One. More.\n\nTwo, three.\n'); await poll(); await finishReview('a'); is('also after a review', get(), 'One. More.|\n\nTwo, three.\n');
   });
 
   await test('track changes', async () => {
@@ -121,7 +200,64 @@ async function run() {
     await open('email.md', '# Plan\n\nText with **bold**, _italic_ and a [link](https://example.com).\n\n- one\n- two{>>Why?<<}\n\n{--Old--}{++New++} end.\n');
     await copyForEmail();
     is('copy', clip.html, '<h1>Plan</h1>\n<p>Text with <strong>bold</strong>, <em>italic</em> and a <a href="https://example.com">link</a>.</p>\n<ul><li>one</li><li>two</li></ul>\n<p>New end.</p>');
+    const html = t => mdToHtml(t).replace(/ style="[^"]*"/g, '').replace(/\n/g, '');
+    is('lines and empty lines', html('Hi Tom,\nThanks for the call.\n\nSam\n'), '<p>Hi Tom,<br>Thanks for the call.</p><p>Sam</p>');
+    is('lists in lists', html('- a\n    - b\n- [x] c\n\n1. d\n\n2. e\n\nText.\n\n3. f\n'), '<ul><li>a<ul><li>b</li></ul></li><li>☑ c</li></ul><ol><li>d</li><li>e</li></ol><p>Text.</p><ol start="3"><li>f</li></ol>');
+    is('a table', html('| a | b |\n|---|---|\n| 1 | **2** |\n'), '<table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td><strong>2</strong></td></tr></table>');
+    is('a link address without marks', html('See https://example.com/a_b_c.\n'), '<p>See <a href="https://example.com/a_b_c">https://example.com/a_b_c</a>.</p>');
+    is('from Gmail', htmlToMarkdown('<div>Hi Tom,</div><div><br></div><div>The <b>price</b> is low.</div><div><br></div><div>Thanks,</div><div>Sam</div>'), 'Hi Tom,\n\nThe **price** is low.\n\nThanks,\nSam');
+    is('from Outlook', htmlToMarkdown('<p class=MsoNormal>Hi Tom,</p><p class=MsoNormal><o:p>&nbsp;</o:p></p><p class=MsoNormal>Thanks,</p><p class=MsoNormal>Sam</p>'), 'Hi Tom,\n\nThanks,\nSam');
+    is('from Google Docs', htmlToMarkdown('<b style="font-weight:normal"><p style="margin-bottom:0pt">Hi</p><br><ul><li><p>a</p></li><ul><li><p><span style="font-weight:700">b</span></p></li></ul></ul></b>'), 'Hi\n\n- a\n    - **b**');
+    is('from Word', htmlToMarkdown('<p>Intro</p><p style="mso-list:l0 level1 lfo1"><span style="mso-list:Ignore">·<span>&nbsp;</span></span>One</p><p style="mso-list:l0 level2 lfo1"><span style="mso-list:Ignore">o</span>Two</p><p>End</p>'), 'Intro\n\n- One\n    - Two\n\nEnd');
     is('rich text becomes Markdown', htmlToMarkdown('<h2>Plan</h2><p>Text with <b>bold</b> and <a href="https://example.com">a link</a>.</p><ul><li>one</li><li>two</li></ul>'), '## Plan\n\nText with **bold** and [a link](https://example.com).\n\n- one\n- two');
+  });
+
+  await test('copy, cut and paste', async () => {
+    const copy = async type => { clip = { html: '' }; const d = new DataTransfer(); editor.dispatchEvent(new ClipboardEvent(type, { clipboardData: d, bubbles: true, cancelable: true })); await pause(); return [d.getData('text/plain'), clip.html]; };
+    await set('A **bold** ⟦word or two⟧.\n\n- one\n- two\n'); is('some words are plain text', await copy('copy'), ['word or two', '']);
+    await set('A ⟦**bold** word⟧.\n'); is('formatted words', await copy('copy'), ['**bold** word', '<strong>bold</strong> word']);
+    await set('⟦One.\n\n- two⟧\n'); is('paragraphs', await copy('copy'), ['One.\n\n- two', '<p>One.</p>\n<ul><li>two</li></ul>']);
+    const text = 'One {==two==}{>>Why?<<} {--x--}{++y++}.\n\nEnd.\n'; await open('move.md', text); select('One two y.'); const [plainText] = await copy('cut'); is('cut', [plainText, serialize()], ['One two y.', '\n\nEnd.\n']);
+    select('End.', true); paste(plainText); is('the comment and the change go with the text', [serialize(), get()], ['\n\nEnd.One {==two==}{>>Why?<<} {--x--}{++y++}.\n', '\n\nEnd.One two y.|\n']);
+    editUndo(); is('undo', serialize(), '\n\nEnd.\n'); editUndo(); is('undo the cut', serialize(), text);
+    select('tw', true); paste(plainText); is('not in another comment', serialize(), text.replace('{==two==}', '{==twOne two y.o==}'));
+    await open('move-2.md', text); select('End.'); await copy('cut'); is('cut without comments', serialize(), text.replace('End.', '')); paste('End.'); is('paste it again', serialize(), text);
+    clip = { text: 'plain', html: '<b>plain</b>' }; select('End.'); await pastePlain(); is('paste as plain text', serialize(), text.replace('End.', 'plain'));
+  });
+
+  await test('check before you send', async () => {
+    const shown = () => $('#sendbar').hidden ? '' : $('#sendbar span').textContent;
+    await open('send.md', 'Hi [name],\n\nWe {==ship==}{>>When?<<} in {--May--}{++June++}. Cost: TBD, see [the plan](https://example.com) and [1].\n\nThanks\n');
+    await copyForEmail(); is('what is not ready', shown(), '1 open comment, 1 tracked change (the copy has the new text), “[name]”, “TBD”');
+    for (let i = 0; i < 3; i++) $('#sendShow').click(); is('Show goes to each of them', String(getSelection()), '[name]');
+    document.execCommand('insertText', false, 'Tom'); refreshMarks(); is('the list gets shorter', shown(), '1 open comment, 1 tracked change (the copy has the new text), “TBD”');
+    select('Thanks'); await copyForEmail(); is('only the part that you copied', [clip.text, shown()], ['Thanks', '']);
+  });
+
+  await test('drafts', async () => {
+    prefs.draftsDir = DIR + '/drafts'; const day = new Date().toLocaleDateString('sv'), list = () => [...$('#pickList').children].filter(b => !b.hidden).map(b => b.firstChild.textContent);
+    await newDraft(); is('a new draft', [handle.name, get()], [`${day} draft.md`, '|']);
+    insert('# Budget\n\nFor Dana and the team.'); await newDraft(); is('another one', [handle.name, serialize()], [`${day} draft 2.md`, '']);
+    await newDraft(); is('an empty draft is used again', handle.name, `${day} draft 2.md`); insert('Hi Tom,\n\nSee **you** soon.');
+    await newDraft(); await openDrafts(); is('the list: the last one first', list(), ['Hi Tom, See you soon.', 'Budget']);
+    $('#pickFind').value = 'dana team'; $('#pickFind').dispatchEvent(new Event('input')); is('search in the text', [list(), $('#pickList button:not([hidden]) .info').textContent], [['Budget'], '# Budget For Dana and the team.']);
+    key('Enter'); await until(() => !getSelection().isCollapsed); is('Return opens the first one, at the word that you searched', get(), '# Budget\n\nFor ⟦Dana⟧ and the team.');
+    await git('add', '.'); await git('commit', '-qm', 'budget'); chat.msgs = []; chatNote('A note'); const to = `${DIR}/drafts/budget é.md`; fake.save = () => to; await moveFile();
+    is('a new name', [handle.path, await disk(to), await real({ op: 'exists', path: `${DIR}/drafts/${day} draft.md` }), chat.msgs.length, mode], [to, '# Budget\n\nFor Dana and the team.', false, 1, 'write']);
+    await git('add', '.'); await git('commit', '-qm', 'renamed'); await openVersions(); is('the versions before the new name', $('#pickList').textContent.replace(/[\d: -]{16}/g, ''), 'renamedbudget');
+    $('#pickList').lastChild.click(); await until(() => $('#status').textContent.includes('No differences')); is('open one of them', $('#status').textContent, '· No differences.');
+  });
+
+  await test('read aloud, links and print', async () => {
+    const links = []; fake.link = m => links.push(m.url);
+    await open('aloud.md', '# Plan\n\nWe **ship** it. See [the plan](https://example.com/x).\n\n- Dana_Lee is here\n');
+    readAloud(); await until(() => !reading); is('each sentence, without the marks', said.splice(0), ['Plan', 'We ship it.', 'See the plan.', 'Dana_Lee is here']);
+    select('the plan', true); readAloud(); await until(() => !reading); is('from the cursor', said.splice(0), ['See the plan.', 'Dana_Lee is here']);
+    select('ship'); readAloud(); await until(() => !reading); is('only the selection', said.splice(0), ['ship']);
+    speak = () => {}; select('Plan'); readAloud(); is('the sentence is marked', [...CSS.highlights.get('speak')].map(String), ['Plan']); stopClaude(); is('stop', [reading, CSS.highlights.has('speak')], [null, false]);
+    const map = textMap(), b = mapRange(map, map.text.indexOf('example'), map.text.indexOf('example') + 1).getBoundingClientRect();
+    editor.dispatchEvent(new MouseEvent('click', { clientX: b.left + 2, clientY: b.top + 5, metaKey: true, bubbles: true })); await pause(); is('⌘-click opens the link', links, ['https://example.com/x']);
+    await real({ op: 'print', ...page(), pdf: DIR + '/print.pdf' }); is('a PDF', [page().title, await real({ op: 'exists', path: DIR + '/print.pdf' })], ['Plan', true]);
   });
 
   await test('style check', async () => {
