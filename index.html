@@ -45,10 +45,11 @@
   .chg.a del, .chg.r ins { display: none; }
   .chg.a ins, .chg.r del { color: inherit; background: none; text-decoration: none; }
   .chg.a, .chg.r { box-shadow: 0 2px 0 -1px var(--dim); }
-  .chg .x { display: none; position: absolute; top: -26px; left: 0; z-index: 5; white-space: nowrap; background: var(--note-bg);
+  .chg .x { display: none; position: absolute; bottom: 100%; left: 0; z-index: 5; width: max-content; max-width: 280px; background: var(--note-bg);
             border: 1px solid var(--line); border-radius: 6px; padding: 1px; font-family: -apple-system, sans-serif; line-height: 1; }
-  .chg:hover .x { display: inline-flex; }
+  .chg:hover .x, .chg.navcur .x:has(.why) { display: block; }
   .chg .x button { font-size: 12px; padding: 4px 8px; }
+  .why { padding: 5px 8px 3px; color: var(--fg); font: 12px/1.35 -apple-system, sans-serif; white-space: normal; } .why:empty { display: none; }
   .hl { background: var(--hl); }
   .cpill { font: 12px -apple-system, sans-serif; background: var(--line); border-radius: 10px; padding: 1px 8px; margin: 0 2px; white-space: normal; }
 
@@ -126,7 +127,7 @@
   del.tc, .tcdel { color: var(--del); text-decoration: line-through; text-decoration-thickness: 1px; }
   body.tracking #editor { caret-color: var(--del); }
   body.tracking #trackBtn { color: var(--del); }
-  #tcpop { position: absolute; z-index: 20; display: flex; background: var(--note-bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px; }
+  #tcpop { position: absolute; z-index: 20; width: max-content; max-width: 280px; background: var(--note-bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px; line-height: 1; }
   #tcpop button { font-size: 12px; padding: 4px 8px; }
   body.preview-final del.tc { display: none; }
   body.preview-final ins.tc { color: inherit; text-decoration: none; }
@@ -177,7 +178,7 @@
   <button id="tcRejectAll">Reject all</button>
   <button id="tcPreview">Preview final</button>
 </div>
-<div id="tcpop" hidden><button id="tcAccept">✓ Accept</button><button id="tcReject">✕ Reject</button></div>
+<div id="tcpop" hidden><div id="tcwhy" class="why"></div><button id="tcAccept">✓ Accept</button><button id="tcReject">✕ Reject</button></div>
 
 <div class="wrap" id="wrap" hidden>
   <div id="page">
@@ -280,7 +281,7 @@
   <small>Proofread (⌥⌘P) and Tighten (⌥⌘T) use this model. Its changes come in as tracked changes.</small>
   <label><input type="radio" name="ai" value="apple"> Apple Intelligence <small id="appleState"></small></label>
   <label><input type="radio" name="ai" value="ollama"> Ollama <select id="ollamaModel"></select> <small id="ollamaState"></small></label>
-  <label><input type="radio" name="ai" value="claude"> Claude <select id="claudeModel"><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option><option value="opus">Opus</option></select> <small>about 800 tokens per paragraph</small></label>
+  <label><input type="radio" name="ai" value="claude"> Claude <select id="claudeModel"><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option><option value="opus">Opus</option></select> <small>about 1,000 tokens per paragraph</small></label>
   <small>If Claude fails (usage limit, sign-in, network), Redline uses Ollama if it is running, otherwise Apple Intelligence.</small>
   <div class="row"><span class="grow"></span><button id="setCancel">Cancel</button><button id="setSave" class="primary">Save</button></div>
 </div>
@@ -753,7 +754,13 @@ function tcGroup(e) {
   const sib = [e.nodeName === 'DEL' ? e.nextSibling : e.previousSibling, e.nodeName === 'DEL' ? e.previousSibling : e.nextSibling].find(pair);
   return sib ? [e, sib] : [e];
 }
+const tcText = g => ['DEL', 'INS'].map(t => g.find(e => e.nodeName === t)?.textContent || '');
 function decide(list, accept) {
+  const groups = list.map(tcGroup).filter((g, i) => g.length === 1 || list[i].nodeName === 'DEL' || !list.includes(g[1]));
+  noteDecision(groups.filter(g => whyOf(...tcText(g)) !== undefined).map(g => {
+    const [a, b] = g[0].nodeName === 'DEL' ? g : [...g].reverse();
+    return inWords(a.previousSibling?.textContent, ...tcText(g), (b || a).nextSibling?.textContent);
+  }), accept);
   pushUndo(); lastUndo = 0;
   for (const e of list) { if (!e.isConnected) continue; if ((e.nodeName === 'INS') === accept) e.replaceWith(...e.childNodes); else e.remove(); }
   editor.normalize();
@@ -782,11 +789,21 @@ let tcTarget = null, tcHide = null;
 const tcPop = $('#tcpop');
 editor.addEventListener('mouseover', e => {
   const t = e.target.closest?.('ins.tc, del.tc'); if (!t || document.body.classList.contains('preview-final')) return;
-  clearTimeout(tcHide); tcTarget = t;
-  const b = t.getBoundingClientRect();
-  tcPop.style.left = (b.left + scrollX) + 'px'; tcPop.style.top = (b.top + scrollY - 34) + 'px';
-  tcPop.hidden = false;
+  showTc(t);
 });
+function showTc(t) {
+  clearTimeout(tcHide); tcTarget = t;
+  $('#tcwhy').textContent = whyOf(...tcText(tcGroup(t))) || '';
+  tcPop.hidden = false;
+  const b = t.getBoundingClientRect();
+  keepIn(tcPop, b.left + scrollX); tcPop.style.top = (b.top + scrollY - tcPop.offsetHeight - 6) + 'px';
+}
+// the box of a change stays inside the text column, so that the side bar does not cover it
+function keepIn(box, left) {
+  box.style.left = left + 'px';
+  const over = box.getBoundingClientRect().right - $('#page').getBoundingClientRect().right;
+  if (over > 0) box.style.left = left - over + 'px';
+}
 editor.addEventListener('mouseout', e => { if (e.target.closest?.('ins.tc, del.tc')) tcHide = setTimeout(() => tcPop.hidden = true, 300); });
 tcPop.addEventListener('mouseenter', () => clearTimeout(tcHide));
 tcPop.addEventListener('mouseleave', () => tcHide = setTimeout(() => tcPop.hidden = true, 300));
@@ -977,6 +994,8 @@ function renderReview() {
     const del = document.createElement('del'), ins = document.createElement('ins');
     const before = st; emit(s.del, del); st = before; emit(s.ins, ins);
     const x = document.createElement('span'); x.className = 'x'; x.contentEditable = 'false';
+    const why = whyOf(s.del, s.ins); if (why) x.append(el('div', 'why', why));
+    c.onmouseenter = () => keepIn(x, 0);
     for (const [label, d] of [['✓ Accept', 'a'], ['✕ Reject', 'r']]) {
       const b = Object.assign(document.createElement('button'), { textContent: label });
       b.onclick = () => { s.d = s.d === d ? null : d; c.className = 'chg' + (s.d ? ' ' + s.d : ''); countLeft(); };
@@ -1001,6 +1020,7 @@ async function finishReview(force) {
     const result = joinDoc(segs.map(s => s.eq ?? ((force || s.d) === 'r' ? s.del : s.ins)).join(''), resolvedLog);
     if (result !== lastKnown) await writeFile(result);
     await setBaseline(result);
+    noteDecision(segs.flatMap((s, i) => s.eq === undefined && (force || s.d) === 'r' ? [inWords(segs[i - 1]?.eq, s.del, s.ins, segs[i + 1]?.eq)] : []), false);
     enterWrite(result);
   } catch (e) { status('Save failed: ' + e.message); }
   busy = false;
@@ -1374,9 +1394,12 @@ function navItems() {
 }
 function navSet(e) {
   document.querySelectorAll('.navcur').forEach(x => x.classList.remove('navcur'));
+  if (navCur) tcPop.hidden = true;
   navCur = e; if (!e) return;
   (e.classList.contains('tc') ? tcGroup(e) : [e]).forEach(x => x.classList.add('navcur'));
   e.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  if (mode === 'review') keepIn(e.querySelector('.x'), 0);
+  else if (e.classList.contains('tc') && whyOf(...tcText(tcGroup(e)))) showTc(e);
   if (mode === 'write') {
     const r = document.createRange(); r.setStartBefore(e); r.collapse(true);
     getSelection().removeAllRanges(); getSelection().addRange(r);
@@ -1499,7 +1522,8 @@ const ASK_RULES = `You are editing a Markdown draft that is open in the Redline 
 - {++new++} and {--old--} are the user's tracked edits. Keep their markup unless the user asks you to apply them.
 - Do not change text outside what the user asked for, unless the user asks for a general edit.
 - Do not run git: Redline commits before and after your edit.
-- When you are done, reply with one or two short sentences that say what you changed.`;
+- When you are done, reply with one or two short sentences that say what you changed.
+- After your reply, add one last line: CHANGES: followed by a JSON array with one item per edit, {"new":"<the new words, copied exactly>","why":"<reason, at most 8 words>"}. For text you only removed, use {"old":"<removed words>","why":"..."}. Redline shows each reason next to its change.`;
 let asking = false, stopping = false;
 
 /* Claude tab: one chat per file, kept in app storage (not in the file). Follow-ups continue the same Claude Code session. */
@@ -1564,8 +1588,49 @@ function noteClaudeComments(b, c) {
       `Claude resolved the comment${on}: ${JSON.stringify(e.thread || [])}`, { log: JSON.stringify(e) });
   }
 }
-function noteAiRun(kind, provider, fallbackFrom, before, after) {
-  const ch = diffSegments(before, after).filter(s => s.eq === undefined);
+/* Claude's reasons and your decisions stay with the chat of the file */
+const parseList = s => { try { return JSON.parse(s.slice(('\n' + s).lastIndexOf('\n['), s.lastIndexOf(']') + 1)); } catch { return null; } };  // the last list: Claude may correct itself
+const editKey = (del, ins) => del + '→' + ins;
+const whyOf = (del, ins) => chat.why?.[editKey(del, ins)];  // '' if there is no reason, undefined if the change is not from Claude
+// edits are [{ old, new, why }]: a change gets the reason of the edit whose words it overlaps
+function learnWhy(segs, edits) {
+  const from = {};
+  for (const e of edits) {
+    const side = e.new ? 'ins' : 'del', words = e.new || e.old, all = segs.map(s => s.eq ?? s[side]).join('');
+    let i = all.indexOf(words, from[side]); if (i < 0) i = all.indexOf(words);  // edits usually come in the order of the text
+    if (!words || i < 0) continue;
+    const end = from[side] = i + words.length;
+    let p = 0;
+    for (const s of segs) {
+      const n = (s.eq ?? s[side]).length;
+      if (s.eq === undefined && !s.why && (n ? p < end && p + n > i : p >= i && p <= end)) s.why = e.why;
+      p += n;
+    }
+  }
+  chat.why = { ...chat.why, ...Object.fromEntries(segs.filter(s => s.eq === undefined).map(s => [editKey(s.del, s.ins), s.why || ''])) };
+  saveChat();
+}
+// a change with a few words around it: a comma on its own says nothing
+const inWords = (before = '', del, ins, after = '') => {
+  const a = before.slice(-60).match(/(?:\S+\s+){0,4}\S*$/)[0], b = after.slice(0, 60).match(/^\S*(?:\s+\S+){0,4}/)[0];
+  return { was: a + del + b, now: a + ins + b };
+};
+const asEdits = list => list.map(x => `- you changed "${short(x.was, 200)}" to "${short(x.now, 200)}"`).join('\n');
+// what you rejected goes to Claude with the next request, so that it does not make the same edits again
+function noteDecision(list, accept) {
+  if (!native || !handle?.path || !list.length) return;
+  let m = chat.msgs.at(-1); if (!m?.no || m.sent) m = null;
+  if (accept) { if (!m) return; m.no = m.no.filter(x => !list.some(y => y.was === x.was && y.now === x.now)); }  // rejected, undone, then accepted
+  else { m ||= chatNote(''); m.no = [...(m.no || []), ...list]; }
+  const n = m.no.length;
+  if (!n) chat.msgs.pop();
+  m.text = `You rejected ${n} change${n === 1 ? '' : 's'}.`;
+  m.ctx = `The user rejected these changes. Keep the user's wording:\n${asEdits(m.no.slice(0, 30))}`;
+  saveChat(); renderChat();
+}
+function noteAiRun(kind, provider, fallbackFrom, before, after, edits) {
+  const segs = diffSegments(before, after), ch = segs.filter(s => s.eq === undefined);
+  learnWhy(segs, edits);
   const who = provider === 'claude' ? `Claude ${{ sonnet: 'Sonnet', haiku: 'Haiku', opus: 'Opus' }[prefs.claudeModel || 'sonnet'] || ''}`.trim() : AI_NAMES[provider];
   const what = `${kind === 'proofread' ? 'Proofread' : 'Tighten'} with ${who}${fallbackFrom ? ` (Claude failed: ${short(fallbackFrom, 50)})` : ''}`;
   const n = ch.length ? `${ch.length} change${ch.length === 1 ? '' : 's'} shown as tracked changes` : 'no changes';
@@ -1609,8 +1674,10 @@ async function askClaude(instruction) {
     }
     chat.session = res.session_id || chat.session;
     await git('commit', '-qm', `claude: ${instruction.split('\n')[0].slice(0, 60)}`, '--', name).catch(() => {});
-    const m = chatAdd({ who: 'claude', text: (res.result || '').trim() || 'Done.' });
+    const [reply, list = ''] = (res.result || '').split(/^\W*CHANGES:[\s*]*/m);
+    const m = chatAdd({ who: 'claude', text: reply.trim() || 'Done.' });
     await poll();
+    if (mode === 'review') { learnWhy(segs, parseList(list) || []); renderReview(); }
     const n = mode === 'review' ? segs.filter(s => s.eq === undefined).length : 0;
     m.meta = n ? `${n} change${n === 1 ? '' : 's'} to review` : 'No changes to the file';
     saveChat();
@@ -1666,9 +1733,24 @@ document.addEventListener('keydown', e => {
 /* ---------- AI suggestions (Mac app): a model returns a revised text; Redline shows the differences as tracked changes ---------- */
 const AI_NAMES = { apple: 'Apple Intelligence', ollama: 'Ollama', claude: 'Claude' };
 const AI_SYSTEM = 'You are a careful copy editor. The user gives you a task and a piece of Markdown text. Return only the revised text: no explanation, no notes, no heading, and no quotes or code fences around it. Keep the line breaks, the Markdown syntax, names, numbers and facts. If nothing needs to change, return the text unchanged.';
+// Claude returns only its edits, each with a reason; the rest of the text cannot change
+const AI_EDITS = 'You are a careful copy editor. The user gives you a task and a piece of Markdown text. Reply with only a JSON array of edits, in the order of the text: [{"old":"...","new":"...","why":"..."}]. "old" is copied exactly from the text, with the punctuation next to it and with enough words to be unique. "new" replaces it. "why" is the reason, at most 8 words. Make each edit as small as possible: one edit for each separate problem. Edits must not overlap. Keep the line breaks, the Markdown syntax, names, numbers and facts. If nothing needs to change, reply [].';
+function applyEdits(text, edits) {
+  let out = '', at = 0;
+  const hits = edits.filter(e => text.includes(e.old || text + ' ')).map(e => {
+    let i = text.indexOf(e.old, at); if (i < 0) i = text.indexOf(e.old); else at = i + e.old.length;
+    return { i, end: i + e.old.length, new: e.new ?? '' };
+  }).sort((a, b) => a.i - b.i);
+  at = 0;
+  for (const e of hits) {
+    if (hits.some(x => x !== e && x.i < e.end && e.i < x.end)) continue;  // two edits of the same words: keep the text as it is
+    out += text.slice(at, e.i) + e.new; at = e.end;
+  }
+  return out + text.slice(at);
+}
 const AI_TASKS = {
   proofread: { label: 'Proofreading', task: 'Fix spelling, grammar and punctuation mistakes only. Do not change the wording, tone or meaning in any other way.' },
-  tighten: { label: 'Tightening', task: 'Make the text clearer and shorter: remove filler words, weasel words, hedges and redundancies, and use the active voice where it reads better. Keep the meaning and the tone.' },
+  tighten: { label: 'Tightening', task: 'Make the text clearer and shorter: remove filler words and redundancies, and use the active voice where it reads better. Keep the meaning and the tone. If the text says that something is uncertain or that other people say it ("probably", "many people say"), keep that in few words. Do not make it a firm statement.' },
 };
 let aiBusy = false, aiStopped = false;
 function aiChunks(text, max) {  // groups of whole paragraphs, so a small model gets short pieces
@@ -1696,15 +1778,20 @@ async function aiSuggest(kind, fallbackFrom) {
   if (provider === 'ollama' && !prefs.ollamaModel) prefs.ollamaModel = (await call('ollamaModels').catch(() => []))[0];
   const chunks = aiChunks(text, provider === 'apple' ? 1500 : 12000);
   aiBusy = true; aiStopped = false; editor.contentEditable = 'false';
-  let out = '';
+  let out = ''; const edits = [];
   try {
     for (let i = 0; i < chunks.length; i++) {
       const c = chunks[i];
       if (!c.trim()) { out += c; continue; }
       status(`${t.label} with ${name}…${chunks.length > 1 ? ` (${i + 1} of ${chunks.length})` : ''} ⌘. stops`);
-      const reply = await call('ai', { provider, model: provider === 'claude' ? prefs.claudeModel || 'sonnet' : prefs.ollamaModel || '', dir: fileDir(), system: AI_SYSTEM, prompt: `${t.task}\n\nText:\n${c.trim()}` });
+      const claude = provider === 'claude', no = claude ? chat.msgs.flatMap(m => m.no || []).filter(x => c.includes(x.was)) : [];
+      const task = t.task + (no.length ? `\nThe user rejected these changes before. Do not make them again:\n${asEdits(no)}` : '');
+      const reply = await call('ai', { provider, model: claude ? prefs.claudeModel || 'sonnet' : prefs.ollamaModel || '', dir: fileDir(), system: claude ? AI_EDITS : AI_SYSTEM, prompt: `${task}\n\nText:\n${c.trim()}` });
       if (aiStopped) break;
-      out += c.match(/^\s*/)[0] + cleanReply(reply).trim() + c.match(/\s*$/)[0];
+      const list = claude && parseList(reply);
+      if (claude && !list) throw new Error('the reply was not readable');
+      if (claude) edits.push(...list);
+      out += c.match(/^\s*/)[0] + (claude ? applyEdits(c.trim(), list) : cleanReply(reply).trim()) + c.match(/\s*$/)[0];
     }
   } catch (e) {
     if (!aiStopped) {
@@ -1716,7 +1803,7 @@ async function aiSuggest(kind, fallbackFrom) {
   endAi();
   if (aiStopped) return status('Stopped.');
   applyRevision(r, out, fallbackFrom ? `Claude failed (${fallbackFrom}). Suggestions from ${name} shown as tracked changes.` : `Suggestions from ${name} shown as tracked changes.`, 'No changes suggested.');
-  if (fallbackFrom || provider === 'claude') noteAiRun(kind, provider, fallbackFrom, text, out);
+  if (fallbackFrom || provider === 'claude') noteAiRun(kind, provider, fallbackFrom, text, out, edits);
   const c = document.createRange(); c.setStart(editor, 0); getSelection().removeAllRanges(); getSelection().addRange(c);
 }
 // when Claude fails: Ollama if it is running, otherwise Apple Intelligence

@@ -10,9 +10,12 @@ Run git in the drafts folder (`git -C <drafts folder> ...`), not in this repo.
 
 1. Before editing, commit the user's current text:
    `git -C <drafts> add -A && git -C <drafts> commit -m "you: <file> before edit"` (skip if nothing changed).
-2. Edit the file in place with normal edits. Do not add diff markup. The editor computes the diff.
-3. After editing, commit: `git -C <drafts> commit -am "claude: <short summary>"`.
-4. Tell the user in one or two lines what changed. They review in the editor.
+2. If you edited this file before, see what the user did with your edits:
+   `git -C <drafts> diff $(git -C <drafts> log -1 --format=%h --grep='^claude:' -- <file>) -- <file>`.
+   Text that went back to the older wording is a rejected edit. Do not make that edit again unless the user asks.
+3. Edit the file in place with normal edits. Do not add diff markup. The editor computes the diff.
+4. After editing, commit: `git -C <drafts> commit -am "claude: <short summary>"`.
+5. Tell the user in one or two lines what changed. They review in the editor.
 
 The user's accept/reject result is written to the file. The next step-1 commit (or the 5-minute auto-commit) records it.
 To undo a round: `git log --oneline -- <file>`, then `git checkout <commit> -- <file>`.

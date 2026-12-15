@@ -99,7 +99,7 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
                         else { replyHandler(nil, error ?? "No answer from Ollama") }
                     }
                 case "claude":
-                    // a lean call: no Claude Code prompt, tools, settings, CLAUDE.md or MCP servers (about 800 tokens, not 29,000)
+                    // a lean call: no Claude Code prompt, tools, settings, CLAUDE.md or MCP servers (about 1,000 tokens, not 29,000)
                     aiProc = runProcess("/usr/bin/env", ["claude", "-p", "--system-prompt", system, "--tools", "", "--strict-mcp-config",
                                                          "--setting-sources", "", "--no-session-persistence",
                                                          "--model", body["model"] as? String ?? "sonnet"],
