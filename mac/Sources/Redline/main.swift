@@ -344,6 +344,8 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
     @objc func stopClaude() { js("stopClaude()") }
     @objc func proofread() { js("await aiSuggest('proofread')") }
     @objc func tighten() { js("await aiSuggest('tighten')") }
+    @objc func writingStyles() { js("openStyles()") }
+    @objc func readerCheck() { js("openReader()") }
     @objc func styleSheet() { js("await openSheet()") }
     @objc func settings() { js("openSettings()") }
     @objc func syntax() { js("toggleSyntax()") }
@@ -364,6 +366,7 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
         menu.addItem(NSMenuItem(title: "Clear Menu", action: #selector(clearRecent), keyEquivalent: ""))
     }
     @objc func pasteEdits() { js("await pasteEdits()") }
+    @objc func headings() { js("openHeadings()") }
     @objc func focusMode() { js("toggleFocus()") }
     @objc func styleCheck() { js("toggleStyle()") }
     @objc func styleWords() { js("editStyleWords()") }
@@ -443,6 +446,8 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             item("Ask Claude…", #selector(askClaude), "k"),
             item("Proofread", #selector(proofread), "p", [.command, .option]),
             item("Tighten", #selector(tighten), "t", [.command, .option]),
+            item("Writing Styles…", #selector(writingStyles), "s", [.command, .option]),
+            item("Reader Check…", #selector(readerCheck), ""),
             item("Stop", #selector(stopClaude), "."),
             item("Open Style Sheet", #selector(styleSheet), ""),
             .separator(),
@@ -455,6 +460,7 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
         ])
         menu("View", [
             item("Show or Hide Comments", #selector(toggleComments), "c", [.command, .option]),
+            item("Go to Heading…", #selector(headings), "j"),
             .separator(),
             item("Focus: Off, Sentence, Paragraph", #selector(focusMode), "d"),
             item("Style Check", #selector(styleCheck), "d", [.command, .option, .shift]),

@@ -64,7 +64,7 @@
   #bar:hover { opacity: 1; }
   #bar .grow { flex: 1; }
   #bar > * { white-space: nowrap; }
-  #bar > button { flex-shrink: 0; }
+  #bar > button { flex-shrink: 0; } #bar > #words { flex-shrink: 1; min-width: 80px; overflow: hidden; text-overflow: ellipsis; }
   #bar #fname, #bar #status { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #bar #fname { flex-shrink: 0; max-width: 220px; }
   body.native #fullBtn, body.native #compareBtn, body.native #exportBtn, body.native #openBtn { display: none; }  /* in the app menus */
@@ -128,7 +128,8 @@
   del.tc, .tcdel { color: var(--del); text-decoration: line-through; text-decoration-thickness: 1px; }
   body.tracking #editor { caret-color: var(--del); }
   body.tracking #trackBtn { color: var(--del); }
-  #tcpop { position: absolute; z-index: 20; width: max-content; max-width: 280px; background: var(--note-bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px; line-height: 1; }
+  #tcpop, #tip { position: absolute; z-index: 20; width: max-content; max-width: 280px; background: var(--note-bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px; line-height: 1; }
+  #tip { padding: 5px 8px; font: 12px/1.35 -apple-system, sans-serif; pointer-events: none; }
   #tcpop button { font-size: 12px; padding: 4px 8px; }
   body.preview-final del.tc { display: none; }
   body.preview-final ins.tc { color: inherit; text-decoration: none; }
@@ -139,6 +140,7 @@
   #settings select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; font: 13px -apple-system, sans-serif; }
   ::highlight(dim) { color: color-mix(in srgb, var(--fg) 25%, var(--bg)); }
   ::highlight(style) { text-decoration: line-through; text-decoration-color: var(--dim); }
+  ::highlight(long) { background-color: color-mix(in srgb, var(--fg) 8%, transparent); }
   ::highlight(find) { background-color: color-mix(in srgb, var(--accent) 22%, transparent); }
   ::highlight(findcur) { background-color: color-mix(in srgb, var(--accent) 55%, transparent); }
   .navcur { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 2px; }
@@ -151,17 +153,22 @@
   #findbar #findCount { min-width: 64px; text-align: center; }
   body.find-case #findCase { color: var(--accent); }
   #stylewords details { color: var(--dim); } #stylewords details div { max-height: 140px; overflow-y: auto; margin-top: 4px; font-size: 12px; }
-  #verList { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; }
-  #verList button { text-align: left; color: var(--fg); padding: 6px 8px; } #verList button small { color: var(--dim); margin-right: 10px; }
+  #pickList { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; }
+  #pickList button { text-align: left; color: var(--fg); padding: 6px 8px; } #pickList button:focus { background: var(--line); outline: none; }
+  #pickList small { color: var(--dim); margin-right: 10px; } #pickList div { color: var(--dim); font-size: 12px; }
+  #reader label { display: flex; flex-direction: column; gap: 4px; }
+  #reader input { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; font: 13px -apple-system, sans-serif; outline: none; } #reader input:focus { border-color: var(--accent); }
+  #review:has(> .new) { color: var(--dim); } #review > .new { color: var(--fg); }
+  #rwFacts { color: var(--del); } #rwShow { margin-right: 16px; }
   body.asking #askBtn { color: var(--accent); }
-  #compare, #stylewords, #versions, #settings { position: fixed; z-index: 30; left: 50%; top: 18vh; transform: translateX(-50%); width: min(560px, 90vw);
+  #compare, #stylewords, #picker, #settings, #reader { position: fixed; z-index: 30; left: 50%; top: 18vh; transform: translateX(-50%); width: min(560px, 90vw);
              display: flex; flex-direction: column; gap: 8px; padding: 16px; background: var(--note-bg); border: 1px solid var(--line);
              border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,.25); font: 13px -apple-system, sans-serif; color: var(--fg); }
-  #compare small, #stylewords small, #versions small, #settings small { color: var(--dim); }
-  #compare textarea, #stylewords textarea, #versions textarea { height: 220px; resize: vertical; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
+  #compare small, #stylewords small, #picker small, #settings small, #reader small { color: var(--dim); }
+  #compare textarea, #stylewords textarea { height: 220px; resize: vertical; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
                       padding: 8px; font: 13px/1.5 var(--font); outline: none; }
-  #compare .row, #stylewords .row, #versions .row, #settings .row { display: flex; gap: 6px; } #compare .grow, #stylewords .grow, #versions .grow, #settings .grow { flex: 1; }
-  #compare .primary, #stylewords .primary, #versions .primary, #settings .primary { background: var(--accent); color: #fff; }
+  #compare .row, #stylewords .row, #picker .row, #settings .row, #reader .row { display: flex; gap: 6px; } #compare .grow, #stylewords .grow, #picker .grow, #settings .grow, #reader .grow { flex: 1; }
+  #compare .primary, #stylewords .primary, #settings .primary, #reader .primary { background: var(--accent); color: #fff; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -179,6 +186,13 @@
   <button id="tcRejectAll">Reject all</button>
   <button id="tcPreview">Preview final</button>
 </div>
+<div id="rwbar" class="topbar" hidden>
+  <b id="rwTitle"></b><span id="rwFacts"></span>
+  <button id="rwShow">Show old text</button>
+  <button id="rwOld" title="⌥⌘R">Keep old text</button>
+  <button id="rwNew" title="⌥⌘A" class="primary">Keep new text</button>
+</div>
+<div id="tip" hidden></div>
 <div id="tcpop" hidden><div id="tcwhy" class="why"></div><button id="tcAccept">✓ Accept</button><button id="tcReject">✕ Reject</button></div>
 
 <div class="wrap" id="wrap" hidden>
@@ -202,12 +216,12 @@
 <div id="bar" hidden>
   <span id="fname"></span><span id="status"></span>
   <span class="grow"></span>
-  <span id="words"></span>
+  <button id="words" title="Show the time to read the text and the number of questions"></button>
   <button id="askBtn" title="Chat with Claude about this file (⌘K)" hidden>Ask Claude</button>
   <button id="trackBtn" title="Track your edits (⇧⌘E)">Track changes</button>
   <button id="panelBtn" title="Show or hide comments (⌥⌘C)">Comments</button>
   <button id="focusBtn" title="Dim all but the current sentence or paragraph (⌘D)">Focus</button>
-  <button id="styleBtn" title="Strike through fillers, redundancies and clichés (⌥⇧⌘D). The file does not change.">Style check</button>
+  <button id="styleBtn" title="Mark fillers, clichés, difficult words, long sentences and more (⌥⇧⌘D). The file does not change.">Style check</button>
   <button id="styleEdit" title="Edit the style check words" hidden>✎</button>
   <button id="fontBtn">Font</button>
   <button id="themeBtn">Theme</button>
@@ -259,7 +273,7 @@
   <b>Style check words</b>
   <small>One word or phrase per line. Write <code>-word</code> to stop checking a built-in word.</small>
   <div id="styleGroups"></div>
-  <textarea placeholder="leverage&#10;-just"></textarea>
+  <textarea placeholder="reach out&#10;-very"></textarea>
   <details><summary>Built-in words (English)</summary><div id="styleBuiltin"></div></details>
   <div class="row"><span class="grow"></span><button id="swCancel">Cancel</button><button id="swSave" class="primary">Save</button></div>
 </div>
@@ -269,17 +283,24 @@
   <button id="missSave" class="primary">Save as…</button>
 </div>
 
-<div id="versions" hidden>
-  <b>Past versions</b>
-  <small>Pick a version to see how it differs from today's text, as tracked changes. Accept all to restore it; Reject all to keep today's text.</small>
-  <div id="verList"></div>
-  <div class="row"><span class="grow"></span><button id="verCancel">Cancel</button></div>
+<div id="picker" hidden>
+  <b></b>
+  <small></small>
+  <div id="pickList"></div>
+  <div class="row"><span class="grow"></span><button id="pickCancel">Cancel</button></div>
 </div>
 
+<div id="reader" hidden>
+  <b>Reader check</b>
+  <small>Claude reads the text as this person and adds a maximum of four comments to your text.</small>
+  <label>Who will read the text?<input id="readerWho" placeholder="My manager, who must approve the budget"></label>
+  <label>What do you want from this person?<input id="readerGoal" placeholder="Approval before Friday"></label>
+  <div class="row"><span class="grow"></span><button id="readerCancel">Cancel</button><button id="readerGo" class="primary">Ask Claude</button></div>
+</div>
 
 <div id="settings" hidden>
   <b>Settings</b>
-  <small>Proofread (⌥⌘P) and Tighten (⌥⌘T) use this model. Its changes come in as tracked changes.</small>
+  <small>Proofread (⌥⌘P), Tighten (⌥⌘T) and Writing Styles (⌥⌘S) use this model. The chat and Reader Check always use Claude.</small>
   <label><input type="radio" name="ai" value="apple"> Apple Intelligence <small id="appleState"></small></label>
   <label><input type="radio" name="ai" value="ollama"> Ollama <select id="ollamaModel"></select> <small id="ollamaState"></small></label>
   <label><input type="radio" name="ai" value="claude"> Claude <select id="claudeModel"><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option><option value="opus">Opus</option></select> <small>about 1,000 tokens per paragraph</small></label>
@@ -513,7 +534,12 @@ async function setBaseline(text, r = rec) { if (r === rec) baseline = text; r.ba
 
 // Opens run one after another: the app can restore the last file and open one from Finder at the same time.
 let opening = Promise.resolve();
-function openHandle(h, freshBaseline) { return opening = opening.catch(() => {}).then(() => openHandleNow(h, freshBaseline)); }
+function openHandle(h, freshBaseline) { return opening = opening.catch(() => {}).then(whenIdle).then(() => openHandleNow(h, freshBaseline)); }
+async function whenIdle() {  // the result of Claude's work goes to the file and the chat that it is for; then your last edits are saved
+  if (asking || aiBusy) status('The other file opens after this work. ⌘. stops it.');
+  while (asking || aiBusy || busy) await new Promise(f => setTimeout(f, 100));
+  if (handle) await flushSave();
+}
 async function openHandleNow(h, freshBaseline) {
   clearInterval(pollTimer);
   handle = h; setMissing(false);
@@ -593,7 +619,7 @@ async function save() {
     await writeFile(text);
     await setBaseline(text);
     if (getBackup()?.text === text) localStorage.removeItem(bkKey());
-    if (edits === v) { dirty = false; status('Saved'); }
+    if (edits === v) { dirty = false; if ($('#status').textContent === '· Editing…') status('Saved'); }  // a message about your last action stays
     else { clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); } // typed during the save
   } catch (e) { status('Save failed: ' + e.message + '. Your text is kept as a backup.'); }
   busy = false;
@@ -608,7 +634,7 @@ addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.retur
 function enterWrite(text) {
   mode = 'write';
   document.body.classList.remove('reviewing');
-  $('#reviewbar').hidden = true; reviewEl.hidden = true; editor.hidden = false;
+  $('#reviewbar').hidden = $('#rwbar').hidden = true; reviewEl.hidden = true; editor.hidden = false;
   const d = splitDoc(text);
   resolvedLog = d.log;
   renderEditor(d.body);
@@ -726,8 +752,8 @@ function tcTidy() {
   editor.normalize();
 }
 
-/* undo/redo for tracked editing (the browser's own undo cannot see these changes) */
-let undoStack = [], redoStack = [], lastUndo = 0;
+/* undo/redo for tracked editing and for changes that Redline makes (the browser's own undo cannot see these changes) */
+let undoStack = [], redoStack = [], lastUndo = 0, ownEdit = -1;  // ownEdit: the value of "edits" after the last change that only this stack can undo
 function caretOffset() {
   const sel = getSelection(); if (!sel.rangeCount) return 0;
   const r = document.createRange(); r.setStart(editor, 0); r.setEnd(sel.focusNode, sel.focusOffset);
@@ -743,10 +769,13 @@ function setCaretOffset(n) {
 const editorState = () => ({ text: serialize(), caret: caretOffset() });
 function pushUndo() {
   const now = Date.now();
+  if (!tracking() && edits !== ownEdit) undoStack = [];  // you typed after the last of these changes: one step back must not remove that text
   if (now - lastUndo > 800 || !undoStack.length) { undoStack.push(editorState()); if (undoStack.length > 300) undoStack.shift(); }
-  lastUndo = now; redoStack = [];
+  lastUndo = now; redoStack = []; ownEdit = edits + 1;
 }
-function restoreState(st) { renderEditor(st.text); editor.focus(); setCaretOffset(st.caret); lastUndo = 0; onEdited(); }
+const inField = () => document.activeElement.matches('input, textarea, .c');  // the chat, a comment, find: these have the normal undo
+const ownUndo = stack => mode === 'write' && !inField() && (tracking() || (edits === ownEdit && stack.length > 0));
+function restoreState(st) { renderEditor(st.text); editor.focus(); setCaretOffset(st.caret); lastUndo = 0; onEdited(); ownEdit = edits; }
 function undoTrack() { if (undoStack.length) { redoStack.push(editorState()); restoreState(undoStack.pop()); } }
 function redoTrack() { if (redoStack.length) { undoStack.push(editorState()); restoreState(redoStack.pop()); } }
 
@@ -819,14 +848,14 @@ $('#trackBtn').addEventListener('mousedown', e => e.preventDefault());
 $('#trackBtn').onclick = toggleTrack;
 document.addEventListener('keydown', e => {
   if (e.metaKey && e.shiftKey && e.code === 'KeyE') { e.preventDefault(); toggleTrack(); }
-  // the browser's undo history is empty while tracking, so it sends no undo event: handle the keys here
-  if (tracking() && (e.metaKey || e.ctrlKey) && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? redoTrack() : undoTrack(); }
+  // the browser's undo history does not have these changes, so it sends no undo event: handle the keys here
+  if ((e.metaKey || e.ctrlKey) && e.code === 'KeyZ' && ownUndo(e.shiftKey ? redoStack : undoStack)) { e.preventDefault(); e.shiftKey ? redoTrack() : undoTrack(); }
 });
 // the Mac app's Edit menu calls these
-const editUndo = () => tracking() ? undoTrack() : document.execCommand('undo');
-const editRedo = () => tracking() ? redoTrack() : document.execCommand('redo');
+const editUndo = () => ownUndo(undoStack) ? undoTrack() : mode === 'rewrite' || document.execCommand('undo');
+const editRedo = () => ownUndo(redoStack) ? redoTrack() : mode === 'rewrite' || document.execCommand('redo');
 function markDirty() { dirty = true; edits++; backup(); }
-function changed() { markDirty(); clearTimeout(saveTimer); save(); renderPanel(); }
+function changed() { markDirty(); status('Editing…'); clearTimeout(saveTimer); save(); renderPanel(); }
 
 /* ---------- comments: highlights in the text, threads in the panel ---------- */
 const anchors = () => [...editor.querySelectorAll('mark, .pin')];
@@ -861,6 +890,12 @@ function renderPanel() {
     const acts = el('div', 'acts'), reply = el('button', '', 'Reply'), resolve = el('button', '', 'Resolve');
     reply.onclick = () => { const l = threadLine(''); acts.before(l); l.focus(); };
     resolve.onclick = () => resolveAnchor(a);
+    if (native) {
+      const ask = el('button', '', 'Ask Claude'); ask.title = 'Claude does the work for this comment only';
+      ask.onmousedown = e => e.preventDefault();  // a reply that you are writing is not lost: the click saves it first
+      ask.onclick = () => { document.activeElement.blur(); if (a.isConnected) askComment(a); };
+      acts.append(ask);
+    }
     acts.append(reply, resolve); d.append(acts);
     d.addEventListener('mouseenter', () => activate(a, true));
     d.addEventListener('mouseleave', () => activate(a, false));
@@ -939,15 +974,16 @@ function finishComment(ok) {
   const ws = /\s/;
   while (!r.collapsed && r.endContainer.nodeType === 3 && r.endOffset > 0 && ws.test(r.endContainer.data[r.endOffset - 1])) r.setEnd(r.endContainer, r.endOffset - 1);
   while (!r.collapsed && r.startContainer.nodeType === 3 && r.startOffset < r.startContainer.length && ws.test(r.startContainer.data[r.startOffset])) r.setStart(r.startContainer, r.startOffset + 1);
-  if (r.collapsed) r.insertNode(makePin([text]));
-  else {
-    const mk = document.createElement('mark');
-    mk.dataset.cs = JSON.stringify([text]);
-    mk.append(r.extractContents());
-    r.insertNode(mk);
-  }
+  putComment(r, text);
   changed();
   if (prefs.hideComments) showPanel(true);
+}
+function putComment(r, text) {
+  if (r.collapsed) return r.insertNode(makePin([text]));
+  const mk = document.createElement('mark');
+  mk.dataset.cs = JSON.stringify([text]);
+  mk.append(r.extractContents());
+  r.insertNode(mk);
 }
 $('#pop textarea').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finishComment(true); }
@@ -967,7 +1003,7 @@ function enterReview(current) {
   noteClaudeComments(b, c);
   renderPanel();
   document.body.classList.add('reviewing');
-  editor.hidden = true; reviewEl.hidden = false; $('#reviewbar').hidden = false;
+  editor.hidden = true; reviewEl.hidden = false; $('#reviewbar').hidden = false; $('#rwbar').hidden = true;
   renderReview();
   updateTcBar();
   updateWords(current);
@@ -1035,7 +1071,20 @@ $('#done').onclick = () => finishReview(null);
 
 /* ---------- chrome: status, words, prefs, files ---------- */
 function status(s) { $('#status').textContent = s ? '· ' + s : ''; }
-function updateWords(raw) { const n = (plain(splitDoc(raw).body).match(/\S+/g) || []).length; $('#words').textContent = n + ' words'; }
+const countWords = s => (s.match(/\S+/g) || []).length;
+const textOf = range => { const div = document.createElement('div'); div.append(range.cloneContents()); return plain(serialize(div)); };
+const measure = text => ({ n: countWords(text), q: (text.match(/\?+(?=["'”’)\]*_]*(?:\s|$))/g) || []).length });  // words and questions
+let total = measure('');
+function updateWords(raw) { total = measure(plain(splitDoc(raw).body)); showWords(); }
+function showWords() {
+  const sel = getSelection(), part = mode === 'write' && sel.rangeCount && !sel.isCollapsed && editor.contains(sel.anchorNode) && measure(textOf(sel.getRangeAt(0)));
+  const { n, q } = part?.n ? part : total, s = Math.ceil(n / 238 * 12) * 5, min = Math.round(s / 60);  // 238 words a minute: the average for silent reading (Brysbaert, 2019)
+  $('#words').textContent = (part?.n ? `${n} of ` : '') + `${total.n} words`
+    + (prefs.count ? ` · ${s < 60 ? `${s} seconds` : `${min} minute${min === 1 ? '' : 's'}`} to read · ${q} question${q === 1 ? '' : 's'}` : '');
+}
+document.addEventListener('selectionchange', showWords);
+$('#words').addEventListener('mousedown', e => e.preventDefault());  // keep the selection
+$('#words').onclick = () => { prefs.count = !prefs.count; applyPrefs(); showWords(); };
 
 const prefs = JSON.parse(localStorage.getItem('prefs') || '{}');
 function applyPrefs() {
@@ -1232,43 +1281,88 @@ function toggleFocus() {
 document.addEventListener('selectionchange', () => { if (prefs.focus && mode === 'write') requestAnimationFrame(() => focusPaint()); });
 editor.addEventListener('keyup', e => { if (prefs.focus && e.key.startsWith('Arrow')) centerCaret(); });
 
-/* style check: strike through fillers, redundancies and clichés while you write, on this computer only (iA Writer Style Check) */
+/* style check: marks on words to remove and on long sentences while you write, on this computer only (iA Writer Style Check, Hemingway) */
 const STYLE_BUILTIN = {
   Fillers: 'actually, basically, literally, really, very, quite, rather, somewhat, simply, totally, completely, absolutely, definitely, certainly, extremely, honestly, obviously, clearly, essentially, kind of, sort of, a bit, a little bit, in order to, the fact that, needless to say, it goes without saying, as a matter of fact, for all intents and purposes',
   Redundancies: 'absolutely essential, added bonus, advance planning, advance warning, basic fundamentals, close proximity, collaborate together, completely eliminate, each and every, end result, final outcome, first and foremost, free gift, future plans, join together, merge together, new innovation, past history, plan ahead, reason why, repeat again, revert back, still remains, true facts, unexpected surprise, ATM machine, PIN number, at this point in time, at the present time, due to the fact that, in spite of the fact that, in the event that, for the purpose of, has the ability to, in the near future, with regard to, in terms of, make a decision, take into consideration',
   Clichés: 'at the end of the day, think outside the box, low-hanging fruit, move the needle, circle back, touch base, game changer, paradigm shift, going forward, deep dive, win-win, level the playing field, at this juncture, last but not least, in a nutshell, the bottom line, best of breed, best practices, synergy',
   'Weasel words': 'many people say, some people say, people say, experts say, experts agree, studies show, research shows, it is said, it is believed, it is thought, it is widely believed, it has been suggested, some would say, critics say, arguably, reportedly, allegedly, so-called, as many as, virtually',
   Hedges: 'I think, I believe, I feel, I guess, I suppose, it seems, it appears, perhaps, maybe, possibly, probably, fairly, relatively, more or less, to some extent, in a sense, tend to',
+  'AI phrases': 'delve, delves, delving, tapestry, testament to, seamless, seamlessly, robust, vibrant, bustling, nestled, showcase, showcases, showcasing, underscores the, underscoring, fostering, harness the power, unlock the potential, unlock the power, unleash, embark on, navigate the complexities, navigating the complexities, ever-evolving, ever-changing, fast-paced, in today\'s world, in today\'s digital age, digital landscape, evolving landscape, intricate, intricacies, multifaceted, holistic, cutting-edge, groundbreaking, transformative, game-changing, revolutionize, supercharge, treasure trove, myriad, plethora, pivotal, crucial role, vital role, key takeaway, key takeaways, it\'s important to note, it is important to note, it\'s worth noting, it is worth noting, I hope this email finds you well, I hope this message finds you well, let\'s dive in, dive into, in conclusion, at its core, serves as a reminder, stands as a, setting the stage, resonate with, resonates with, meticulous, meticulously, here\'s the thing',
+  'Difficult words': 'accompany = go with, accomplish = do, accordingly = so, acquire = get, additional = more, additionally = also, aforementioned = this, albeit = though, alleviate = ease, alteration = change, ameliorate = improve, amongst = among, anticipate = expect, apparent = clear, approximately = about, ascertain = find out, assist = help, assistance = help, at your earliest convenience = soon, attain = reach, attempt = try, cease = stop, cognizant = aware, commence = start, comprise = include, conceal = hide, consequently = so, constitute = make up, deem = think, demonstrate = show, depict = show, disseminate = share, elucidate = explain, endeavor = try, endeavour = try, enumerate = list, envisage = expect, equitable = fair, evident = clear, expedite = speed up, facilitate = help, finalize = finish, forthwith = now, functionality = features, furnish = give, furthermore = also, henceforth = from now on, herein = here, in accordance with = by, in addition to = besides, in close proximity to = near, in conjunction with = with, in excess of = more than, in lieu of = instead of, in receipt of = have, in the amount of = for, in the vicinity of = near, inception = start, incumbent upon = must, indicate = show, initiate = start, inquire = ask, leverage = use, liaise = work with, magnitude = size, methodology = method, modification = change, modify = change, moreover = also, necessitate = need, nevertheless = but, nonetheless = but, notify = tell, notwithstanding = despite, numerous = many, obtain = get, optimal = best, optimum = best, per annum = a year, pertaining to = about, peruse = read, please be advised that = (cut it), possess = have, preclude = prevent, prior to = before, procure = get, proficiency = skill, purchase = buy, rationale = reason, reimburse = pay back, relinquish = give up, remainder = rest, remuneration = pay, reside = live, retain = keep, solicit = ask for, stipulate = say, subsequent to = after, subsequently = later, substantial = large, substantiate = prove, sufficient = enough, terminate = end, thereafter = then, the majority of = most, transmit = send, transpire = happen, undertake = do, utilisation = use, utilise = use, utilization = use, utilize = use, vacate = leave, whereas = but, wherein = where, whilst = while, with reference to = about, with respect to = about',
 };
 // passive voice: a form of "be", an optional adverb, then a past participle ("was decided", "is being built")
 const PASSIVE = 'Passive voice';
 const passiveRe = /(?<![\p{L}'’])(?:am|is|are|was|were|be|been|being)\s+(?:\p{L}+ly\s+)?(?!(?:indeed|need|speed|seed|feed|proceed|succeed|exceed)(?![\p{L}'’]))(?:\p{L}{2,}ed|written|made|done|given|taken|seen|known|shown|built|sent|found|told|held|kept|left|paid|sold|brought|bought|chosen|driven|forgotten|hidden|led|lost|meant|put|run|set|spent|thrown|understood|won|broken|spoken|begun|drawn|grown|worn|torn)(?![\p{L}'’])/giu;
-let styleRe = null;
+// AI text: an em dash (with the words next to it), "not just X, but Y", "not about X. It's about Y"
+const aiRe = /(?:[\p{L}\p{N}'’]+\s?)?—(?:\s?[\p{L}\p{N}'’]+)?|(?:\b(?:is|are|was|were|it['’]s|that['’]s) |\b)(?:not|\w+n['’]t) (?:just|merely|simply) [^.!?\n]{2,80}?[,;] ?(?:but|it['’]s|it is|they['’]re|they are)\b|\bnot about [^.!?\n]{1,60}[.,;] ?(?:it['’]s|it is) about\b/giu;
+const LONG = 'Long sentences', LONG_MAX = 25;  // the limit of GOV.UK and of ASD-STE100 for descriptions
+function longSentences(text) {  // [start, end, number of words]
+  const out = []; let at = 0, code = false;
+  for (const line of text.split('\n')) {
+    if (/^\s*```/.test(line)) code = !code;
+    if (!code && !line.startsWith('|')) for (const m of line.matchAll(/\S.*?(?:[.!?…]+["'”’)\]*_]*(?=\s|$)|$)/g)) {
+      const n = (m[0].match(/\S*[\p{L}\p{N}]\S*/gu) || []).length;
+      if (n > LONG_MAX) out.push([at + m.index, at + m.index + m[0].length, n]);
+    }
+    at += line.length + 1;
+  }
+  return out;
+}
+// the usual endings of a word: utilize, utilizes, utilized, utilizing
+const forms = w => / |ly$/.test(w) ? [w] : [w, ...['s', 'es', 'ed', 'ing', w.at(-1) + 'ed', w.at(-1) + 'ing'].map(x => w + x),
+  ...(w.endsWith('e') ? [w + 'd', w.slice(0, -1) + 'ing'] : w.endsWith('y') ? [w.slice(0, -1) + 'ies', w.slice(0, -1) + 'ied'] : [])];
+const styleKey = s => s.toLowerCase().replace(/\s+/g, ' ').replace(/’/g, "'");
+let styleRe = null, styleTips = new Map();  // each word or phrase to find, with the text that you see when you point to it
 function buildStyleRe() {
   const off = new Set(prefs.styleOff || []);
-  const words = new Map(Object.entries(STYLE_BUILTIN).filter(([g]) => !off.has(g)).flatMap(([, v]) => v.split(/\s*,\s*/)).map(w => [w.toLowerCase(), w]));
+  styleTips = new Map(Object.entries(STYLE_BUILTIN).filter(([g]) => !off.has(g)).flatMap(([g, v]) => v.split(/\s*,\s*/).flatMap(x => {
+    const [w, simple] = x.split(' = ');
+    return simple ? forms(w).map(f => [f, `Simpler: ${simple}`]) : [[styleKey(w), g]];
+  })));
   for (const line of (prefs.styleWords || '').split('\n').map(l => l.trim()).filter(Boolean)) {
-    if (line.startsWith('-')) words.delete(line.slice(1).trim().toLowerCase()); else words.set(line.toLowerCase(), line);
+    if (line.startsWith('-')) forms(styleKey(line.slice(1).trim())).forEach(f => styleTips.delete(f)); else styleTips.set(styleKey(line), 'Your word');
   }
-  const list = [...words.values()].sort((a, b) => b.length - a.length).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'));
+  const esc = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+').replace(/'/g, "['’]"), by = {};  // by first letter: one long list makes each key press slow
+  for (const w of [...styleTips.keys()].sort((a, b) => b.length - a.length)) { const [c] = w; (by[c] ||= []).push(esc(w.slice(c.length))); }
+  const list = Object.entries(by).map(([c, rest]) => `${esc(c)}(?:${rest.join('|')})`);
   styleRe = list.length ? new RegExp(`(?<![\\p{L}\\p{N}_'’-])(?:${list.join('|')})(?![\\p{L}\\p{N}_'’-])`, 'giu') : null;
 }
+let styleHits = [];  // [range, tip]
 function stylePaint(map = textMap()) {
-  if (!prefs.style || !map.nodes.length) { paint('style', []); $('#styleBtn').textContent = 'Style check'; return; }
-  const hits = [...(styleRe ? map.text.matchAll(styleRe) : [])];
-  if (!(prefs.styleOff || []).includes(PASSIVE)) hits.push(...map.text.matchAll(passiveRe));
-  paint('style', hits.map(m => mapRange(map, m.index, m.index + m[0].length)), 1);
-  $('#styleBtn').textContent = `Style check (${hits.length})`;
+  $('#tip').hidden = true;
+  if (!prefs.style || !map.nodes.length) { styleHits = []; paint('style', []); paint('long', []); $('#styleBtn').textContent = 'Style check'; return; }
+  const off = prefs.styleOff || [];
+  const find = (re, tip) => [...map.text.matchAll(re)].map(m => [mapRange(map, m.index, m.index + m[0].length), tip(m[0])]);
+  const marks = styleRe ? find(styleRe, w => styleTips.get(styleKey(w))) : [];
+  if (!off.includes(PASSIVE)) marks.push(...find(passiveRe, () => PASSIVE));
+  if (!off.includes('AI phrases')) marks.push(...find(aiRe, w => w.includes('—') ? 'Em dash' : 'AI phrases'));
+  const long = off.includes(LONG) ? [] : longSentences(map.text).map(([a, b, n]) => [mapRange(map, a, b), `Long sentence: ${n} words`]);
+  paint('style', marks.map(h => h[0]), 1); paint('long', long.map(h => h[0]));
+  styleHits = [...marks, ...long];
+  $('#styleBtn').textContent = `Style check (${styleHits.length})`;
 }
+// point to a mark to see why it is there, or a simpler word
+editor.addEventListener('mousemove', e => {
+  const on = b => e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top - 5 && e.clientY <= b.bottom + 5;
+  const p = styleHits.length && !e.target.closest('.tc') && document.caretRangeFromPoint(e.clientX, e.clientY), tip = $('#tip');
+  const hit = p && styleHits.find(([r]) => r.isPointInRange(p.startContainer, p.startOffset) && [...r.getClientRects()].some(on));
+  tip.hidden = !hit; if (!hit) return;
+  tip.textContent = hit[1];
+  const b = hit[0].getClientRects()[0];
+  keepIn(tip, b.left + scrollX); tip.style.top = (b.top + scrollY - tip.offsetHeight - 4) + 'px';
+});
+editor.addEventListener('mouseleave', () => $('#tip').hidden = true);
 const toggleStyle = () => { prefs.style = !prefs.style; markPrefs(); refreshMarks(); };
 function editStyleWords() {
   const off = prefs.styleOff || [];
-  $('#styleGroups').replaceChildren(...[...Object.keys(STYLE_BUILTIN), PASSIVE].map(g => {
+  $('#styleGroups').replaceChildren(...[...Object.keys(STYLE_BUILTIN), PASSIVE, LONG].map(g => {
     const l = el('label'), c = el('input'); c.type = 'checkbox'; c.value = g; c.checked = !off.includes(g);
     l.append(c, ' ' + g); return l;
   }));
   $('#styleBuiltin').replaceChildren(...Object.entries(STYLE_BUILTIN).map(([k, v]) => el('p', '', `${k}: ${v}`)),
-    el('p', '', `${PASSIVE}: a form of "be" and a past participle, such as "was decided" or "is being built".`));
+    el('p', '', `${PASSIVE}: a form of "be" and a past participle, such as "was decided" or "is being built".`),
+    el('p', '', `${LONG}: more than ${LONG_MAX} words.`), el('p', '', 'AI phrases also finds em dashes, and "not just X, but Y".'));
   $('#stylewords textarea').value = prefs.styleWords || '';
   $('#stylewords').hidden = false; $('#stylewords textarea').focus();
 }
@@ -1374,19 +1468,59 @@ async function pasteEdits() {
   if (!other.trim()) return status('The clipboard has no text.');
   applyRevision(r, other, 'Edits shown as tracked changes.', 'No differences.');
 }
-// replaces the range r with another version of its text; only the differences become tracked changes
-function applyRevision(r, other, done, none) {
+// replaces the range r with another version of its text; only the differences become tracked changes. With keep, there are no tracked changes
+function applyRevision(r, other, done, none, keep) {
   pushUndo(); lastUndo = 0;
   const A = '', B = '';  // markers for the selection ends
   const end = r.cloneRange(); end.collapse(false); end.insertNode(document.createTextNode(B));
   const start = r.cloneRange(); start.collapse(true); start.insertNode(document.createTextNode(A));
   const raw = serialize(), i = raw.indexOf(A), j = raw.indexOf(B), mine = raw.slice(i + 1, j);
   if (!mine.endsWith('\n')) other = other.replace(/\n+$/, '');
-  const result = compareMarkup(mine, other);
+  let result = compareMarkup(mine, other);
+  if (keep) result = result.replace(TC, (m, ins) => ins ?? '').replace(/\{====\}/g, '');  // a comment on words that are gone stays, as a comment at that point
   renderEditor(raw.slice(0, i) + result + raw.slice(j + 1));
   if (result === mine) return status(none);
-  changed();
+  changed(); updateWords(serialize());
   status(done);
+}
+
+/* a window with a list: past versions, writing styles, headings. Rows are [parts, action]; your selection comes back when it closes */
+let closePicker = null;
+function pick(title, note, rows) {
+  const sel = getSelection(), r = sel.rangeCount && editor.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
+  closePicker = act => {
+    $('#picker').hidden = true; editor.focus({ preventScroll: true });
+    if (r) { sel.removeAllRanges(); sel.addRange(r); }
+    act?.();
+  };
+  $('#picker b').textContent = title; $('#picker small').textContent = note; $('#picker small').hidden = !note;
+  $('#pickList').replaceChildren(...rows.map(([parts, act]) => { const b = el('button'); b.append(...parts); b.onclick = () => closePicker(act); return b; }));
+  $('#picker').hidden = false; $('#pickList button').focus();
+}
+$('#pickCancel').onclick = () => closePicker();
+$('#picker').addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); closePicker(); }
+  const step = { ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling' }[e.key];
+  if (step) { e.preventDefault(); document.activeElement[step]?.focus(); }
+});
+
+/* go to a heading (iA Writer, Ulysses) */
+function openHeadings() {
+  if (mode !== 'write') return status('Finish the review first.');
+  const rows = []; let at = 0, code = false;
+  for (const line of textMap().text.split('\n')) {
+    const h = line.match(/^(#{1,6})\s+(.*\S)/), start = at; at += line.length + 1;
+    if (/^\s*```/.test(line)) code = !code;
+    if (!h || code) continue;
+    const name = el('span', '', h[2]); name.style.marginLeft = (h[1].length - 1) * 16 + 'px';
+    rows.push([[name], () => {
+      const r = mapRange(textMap(), start, start + 1), b = r.getBoundingClientRect(); r.collapse(true);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+      scrollBy({ top: b.top - innerHeight / 4, behavior: 'smooth' });
+    }]);
+  }
+  if (!rows.length) return status('No headings. Start a line with # to make one.');
+  pick('Go to a heading', '', rows);
 }
 
 /* next or previous change or comment; accept or reject and move on (Word, Google Docs) */
@@ -1411,6 +1545,7 @@ function navSet(e) {
   }
 }
 function navGo(dir) {
+  if (mode === 'rewrite') return;
   const items = navItems();
   if (!items.length) { navSet(null); return status(mode === 'review' ? 'No changes.' : 'No tracked changes or comments.'); }
   let i = navCur ? items.indexOf(navCur) : -1;
@@ -1425,6 +1560,7 @@ function navGo(dir) {
   navSet(items[i]);
 }
 function navDecide(accept) {
+  if (mode === 'rewrite') return endRewrite(accept);
   if (!navCur?.isConnected) return navGo(1);  // first show the next change, then decide
   const e = navCur;
   if (mode === 'review') { e.seg.d = accept ? 'a' : 'r'; e.className = 'chg ' + e.seg.d; countLeft(); return navGo(1); }
@@ -1441,7 +1577,7 @@ editor.addEventListener('input', () => navSet(null));
 document.addEventListener('keydown', e => {
   if (!e.metaKey || e.ctrlKey) return;
   const k = (e.altKey ? 'alt-' : '') + (e.shiftKey ? 'shift-' : '') + e.code, act = {
-    'KeyD': toggleFocus, 'alt-shift-KeyD': toggleStyle, 'KeyF': openFind, 'alt-shift-KeyV': pasteEdits,
+    'KeyD': toggleFocus, 'alt-shift-KeyD': toggleStyle, 'KeyF': openFind, 'KeyJ': openHeadings, 'alt-shift-KeyV': pasteEdits,
     'alt-ArrowDown': () => navGo(1), 'alt-ArrowUp': () => navGo(-1), 'alt-KeyA': () => navDecide(true), 'alt-KeyR': () => navDecide(false),
   }[k];
   if (act && handle) { e.preventDefault(); act(); }
@@ -1497,22 +1633,15 @@ async function openVersions() {
   catch { return status('No past versions: this folder is not a git repo.'); }
   const rows = log.split('\n').filter(Boolean).map(l => l.split('\t'));
   if (!rows.length) return status('No past versions of this file yet.');
-  $('#verList').replaceChildren(...rows.map(([hash, date, subject]) => {
-    const b = el('button'); b.append(el('small', '', date), subject);
-    b.onclick = () => compareWithVersion(hash);
-    return b;
-  }));
-  $('#versions').hidden = false;
+  pick('Past versions', 'Pick a version to see how it differs from today\'s text, as tracked changes. Accept all to restore it; Reject all to keep today\'s text.',
+    rows.map(([hash, date, subject]) => [[el('small', '', date), subject], () => compareWithVersion(hash)]));
 }
 async function compareWithVersion(hash) {
-  $('#versions').hidden = true;
   if (editor.querySelector('ins.tc, del.tc')) return status('Accept or reject the tracked changes first.');
   const old = await git('show', `${hash}:./${handle.name}`);
   applyCompare(splitDoc(old).body);
   if (editor.querySelector('ins.tc, del.tc')) status('Accept all to restore that version. Reject all to keep today\'s text.');
 }
-$('#verCancel').onclick = () => { $('#versions').hidden = true; editor.focus(); };
-$('#versions').addEventListener('keydown', e => { if (e.key === 'Escape') $('#verCancel').click(); });
 
 const ASK_RULES = `You are editing a Markdown draft that is open in the Redline editor. The file path is given below.
 - Edit only that file, in place, with normal edits. Do not add diff markup: Redline shows your changes to the user, who accepts or rejects each one.
@@ -1698,11 +1827,12 @@ async function openSheet() {
   if (!await call('exists', { path: sheetPath() })) await call('write', { path: sheetPath(), text: SHEET_NEW });
   await openPath(sheetPath());
 }
+const modelName = (provider, fallbackFrom) => (provider === 'claude' ? `Claude ${{ sonnet: 'Sonnet', haiku: 'Haiku', opus: 'Opus' }[prefs.claudeModel || 'sonnet'] || ''}`.trim() : AI_NAMES[provider])
+  + (fallbackFrom ? ` (Claude failed: ${short(fallbackFrom, 50)})` : '');
 function noteAiRun(kind, provider, fallbackFrom, before, after, edits) {
   const segs = diffSegments(before, after), ch = segs.filter(s => s.eq === undefined);
   learnWhy(segs, edits);
-  const who = provider === 'claude' ? `Claude ${{ sonnet: 'Sonnet', haiku: 'Haiku', opus: 'Opus' }[prefs.claudeModel || 'sonnet'] || ''}`.trim() : AI_NAMES[provider];
-  const what = `${kind === 'proofread' ? 'Proofread' : 'Tighten'} with ${who}${fallbackFrom ? ` (Claude failed: ${short(fallbackFrom, 50)})` : ''}`;
+  const what = `${kind === 'proofread' ? 'Proofread' : 'Tighten'} with ${modelName(provider, fallbackFrom)}`;
   const n = ch.length ? `${ch.length} change${ch.length === 1 ? '' : 's'} shown as tracked changes` : 'no changes';
   const list = ch.slice(0, 30).map(s => `- "${s.del || ''}" → "${s.ins || ''}"`).join('\n');
   chatNote(`${what}: ${n}.`, `${what} suggested these changes (the user accepts or rejects each one):\n${list || '- none'}`);
@@ -1713,11 +1843,18 @@ function openAsk() {
   showPanel(true, 'claude'); renderChat();
   $('#chatInput').focus();
 }
-async function askClaude(instruction) {
-  const picked = askSel, name = handle.name;
+// Claude does the work for one comment, from its button in the side bar
+function askComment(a) {
+  if (asking || aiBusy) return status('Claude is still working. Press ⌘. to stop.');
+  const div = el('div'), cs = JSON.parse(a.dataset.cs); div.append(a.cloneNode(true));
+  askClaude(`Address this comment: ${cs.findLast(c => !/^claude:/i.test(c)) || cs.at(-1).replace(/^claude:\s*/i, '')}`, { quote: a.nodeName === 'MARK' ? a.textContent : '', markup: serialize(div) });
+}
+async function askClaude(instruction, comment) {
+  const picked = comment ? comment.quote : askSel, name = handle.name;
   const notes = chat.msgs.filter(m => m.who === 'note' && !m.sent);
   const ctx = notes.length ? `Since your last reply, in Redline:\n${notes.map(m => m.ctx || m.text).join('\n')}\n\n` : '';
-  const prompt = `File: ${handle.path}\n\n${ctx}${instruction}` + (picked ? `\n\nThe user selected this text:\n<selection>\n${picked}\n</selection>` : '');
+  const prompt = `File: ${handle.path}\n\n${ctx}${instruction}` + (comment ? `\n\nIn the file:\n${comment.markup}\n\nDo the work for only this comment, and leave all other comments as they are. If the work needs a fact or a decision that you do not have, do not change the text: ask for it in a reply.`
+    : picked ? `\n\nThe user selected this text:\n<selection>\n${picked}\n</selection>` : '');
   notes.forEach(m => m.sent = true);
   chatAdd({ who: 'you', text: instruction, sel: picked ? short(picked, 120) : '' });
   askSel = ''; $('#chatInput').value = '';
@@ -1786,7 +1923,7 @@ $('#chatSel button').onclick = () => { askSel = ''; renderChat(); $('#chatInput'
 $('#chatNew').onclick = () => {
   if (asking) return status('Claude is still working. Press ⌘. to stop.');
   const no = rejected();
-  chat = { session: '', msgs: [], why: chat.why }; saveChat(); renderChat();
+  chat = { session: '', msgs: [], why: chat.why, reader: chat.reader }; saveChat(); renderChat();
   if (no.length) noteRejected(chatNote(''), no);  // the new chat still knows what you rejected in this file
   $('#chatInput').focus();
 };
@@ -1824,7 +1961,17 @@ function applyEdits(text, edits) {
 const AI_TASKS = {
   proofread: { label: 'Proofreading', task: 'Fix spelling, grammar and punctuation mistakes only. Do not change the wording, tone or meaning in any other way.' },
   tighten: { label: 'Tightening', task: 'Make the text clearer and shorter: remove filler words and redundancies, and use the active voice where it reads better. Keep the meaning and the tone. If the text says that something is uncertain or that other people say it ("probably", "many people say"), keep that in few words. Do not make it a firm statement.' },
+  // writing styles: a task with a name. You see the new text, and you keep the new text or the old text
+  brief: { label: 'Rewriting', name: 'Brief', about: 'For a busy reader: the main point first, then why it matters, then short facts.',
+    task: 'Style: brief, for a busy reader. The first sentence gives the one thing that the reader must know or do. Then, only if the text gives a reason, one sentence that says why it matters to the reader. Then the other facts that the reader needs, as short bullets if there are three or more. Cut the rest. Short words, strong verbs, active voice. No labels such as "Why it matters". If there is a title or a subject line, make it six words or fewer.' },
+  bluf: { label: 'Rewriting', name: 'Bottom line first', about: 'The request or the conclusion first, then the background.',
+    task: 'Style: bottom line first. The first one or two sentences give the request or the conclusion: who must do what, by when, and why. Then the background, with the most important fact first. Put facts about the same topic together. Active voice. The new text is not longer than the old text. No labels such as "Bottom line". If there is a title or a subject line, let it say the request or the conclusion.' },
+  plain: { label: 'Rewriting', name: 'Plain language', about: 'Short sentences, everyday words and the active voice, as on GOV.UK.',
+    task: 'Style: plain language. The most important information first. No sentence over 25 words and no paragraph over 5 sentences. Use "you" and "we", the active voice and everyday words. No jargon and no figures of speech. Use a list when there are three or more items of the same kind.' },
+  ste: { label: 'Rewriting', name: 'Simplified Technical English', about: 'The writing rules of ASD-STE100, without a check of the official word list.',
+    task: 'Style: ASD-STE100 Simplified Technical English. No sentence over 20 words in instructions or 25 words in descriptions. One instruction in each sentence, in the imperative. Active voice. Simple present, past or future: do not change the future to the present. No -ing verb forms, no contractions, no semicolons and no em dashes. Keep the articles. One word has one meaning.' },
 };
+const AI_REWRITE = 'You are a careful editor. The user gives you a style and a Markdown text. Write the text again in that style. Return only the new text: no explanation and no code fences. Keep every name, number, date, link, question and fact, and keep how sure each claim is. Never invent a fact. Keep the greeting and the sign-off of an email. The text can be one part of a longer text, so do not add a title, a subject line, a greeting or a sign-off that is not there.';
 let aiBusy = false, aiStopped = false;
 function aiChunks(text, max) {  // groups of whole paragraphs, so a small model gets short pieces
   const out = []; let cur = '';
@@ -1841,7 +1988,6 @@ async function aiSuggest(kind, fallbackFrom) {
   if ((aiBusy && !fallbackFrom) || asking) return status('Still working. Press ⌘. to stop.');
   if (mode !== 'write') return status('Finish the review first.');
   const sel = getSelection(); let r;
-  const textOf = range => { const div = document.createElement('div'); div.append(range.cloneContents()); return plain(serialize(div)); };
   let text = '';
   if (sel.rangeCount && !sel.isCollapsed && editor.contains(sel.anchorNode)) { r = sel.getRangeAt(0).cloneRange(); text = textOf(r); }
   if (!text.trim()) { r = document.createRange(); r.selectNodeContents(editor); text = textOf(r); }  // nothing selected: the whole text
@@ -1849,7 +1995,7 @@ async function aiSuggest(kind, fallbackFrom) {
   if (!text.trim()) return status('There is no text to check.');
   const provider = fallbackFrom ? await aiFallback() : prefs.aiProvider || 'claude', name = AI_NAMES[provider], t = AI_TASKS[kind];
   if (provider === 'ollama' && !prefs.ollamaModel) prefs.ollamaModel = (await call('ollamaModels').catch(() => []))[0];
-  const chunks = aiChunks(text, provider === 'apple' ? 1500 : 12000);
+  const chunks = t.name ? [text] : aiChunks(text, provider === 'apple' ? 1500 : 12000);  // a new style needs the whole text
   aiBusy = true; aiStopped = false; editor.contentEditable = 'false';
   let out = ''; const edits = [], sheet = await sheetRules();
   try {
@@ -1857,14 +2003,14 @@ async function aiSuggest(kind, fallbackFrom) {
       const c = chunks[i];
       if (!c.trim()) { out += c; continue; }
       status(`${t.label} with ${name}…${chunks.length > 1 ? ` (${i + 1} of ${chunks.length})` : ''} ⌘. stops`);
-      const claude = provider === 'claude', no = claude ? rejected().filter(x => c.includes(x.was)) : [];
+      const claude = provider === 'claude', asList = claude && !t.name, no = claude ? rejected().filter(x => c.includes(x.was)) : [];
       const task = t.task + (no.length ? `\nThe user rejected these changes before. Do not make them again:\n${asEdits(no)}` : '');
-      const reply = await call('ai', { provider, model: claude ? prefs.claudeModel || 'sonnet' : prefs.ollamaModel || '', dir: fileDir(), system: (claude ? AI_EDITS : AI_SYSTEM) + sheet, prompt: `${task}\n\nText:\n${c.trim()}` });
+      const reply = await call('ai', { provider, model: claude ? prefs.claudeModel || 'sonnet' : prefs.ollamaModel || '', dir: fileDir(), system: (t.name ? AI_REWRITE : claude ? AI_EDITS : AI_SYSTEM) + sheet, prompt: `${task}\n\nText:\n${c.trim()}` });
       if (aiStopped) break;
-      const list = claude && parseList(reply);
-      if (claude && !list) throw new Error('the reply was not readable');
-      if (claude) edits.push(...list);
-      out += c.match(/^\s*/)[0] + (claude ? applyEdits(c.trim(), list) : cleanReply(reply).trim()) + c.match(/\s*$/)[0];
+      const list = asList && parseList(reply);
+      if (asList && !list) throw new Error('the reply was not readable');
+      if (asList) edits.push(...list);
+      out += c.match(/^\s*/)[0] + (asList ? applyEdits(c.trim(), list) : cleanReply(reply).trim()) + c.match(/\s*$/)[0];
     }
   } catch (e) {
     if (!aiStopped) {
@@ -1875,10 +2021,116 @@ async function aiSuggest(kind, fallbackFrom) {
   }
   endAi();
   if (aiStopped) return status('Stopped.');
+  if (mode !== 'write' || textOf(r) !== text) return status(`The text changed while ${name} was working. Try again.`);  // for example, you opened another file
+  if (t.name) return showRewrite(r, text, out, t.name, provider, fallbackFrom);
   applyRevision(r, out, fallbackFrom ? `Claude failed (${fallbackFrom}). Suggestions from ${name} shown as tracked changes.` : `Suggestions from ${name} shown as tracked changes.`, 'No changes suggested.');
   if (fallbackFrom || provider === 'claude') noteAiRun(kind, provider, fallbackFrom, text, out, edits);
   const c = document.createRange(); c.setStart(editor, 0); getSelection().removeAllRanges(); getSelection().addRange(c);
 }
+
+/* writing styles: the new text shows in place of the old text. The file changes only if you keep the new text (Apple Writing Tools) */
+function openStyles() {
+  if (!native || !handle) return status('Writing styles need the Mac app.');
+  if (mode !== 'write') return status('Finish the review first.');
+  const name = AI_NAMES[prefs.aiProvider || 'claude'], part = !getSelection().isCollapsed && editor.contains(getSelection().anchorNode);
+  pick('Writing styles', `${name} writes the ${part ? 'selected' : 'whole'} text again in the style that you pick. Then you keep the new or the old text.`,
+    Object.entries(AI_TASKS).filter(([, t]) => t.name).map(([kind, t]) => [[t.name, el('div', '', t.about)], () => aiSuggest(kind)]));
+}
+// numbers, names and links that are in only one of two texts. A number and its word are the same: 3, three, third
+const NUMS = 'one two three four five six seven eight nine ten eleven twelve'.split(' '), NTHS = 'first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth'.split(' ');
+function factDiff(before, after) {
+  const links = /https?:\/\/[^\s)\]>]+|[\w.+-]+@[\w-]+\.[\w.]*\w/g;
+  const facts = s => {
+    const t = s.replace(/^\s*\d+[.)]\s/gm, '').replace(/^#.*$/gm, l => l.toLowerCase()), out = new Map();  // no list numbers, and no capitals of a title
+    for (const m of t.matchAll(links)) out.set(m[0].toLowerCase(), m[0]);
+    for (const m of t.replace(links, ' ').matchAll(/([$€£]?\d(?:[\d,.:]*\d)?%?)(?: \p{L}{4,})?/gu)) out.set(m[1].replace(/[$€£,%]/g, ''), m[0]);  // you see "9 hours", not only "9"
+    for (const m of t.matchAll(new RegExp(`\\b(?:${NUMS.slice(1).join('|')})\\b`, 'gi'))) { const k = String(NUMS.indexOf(m[0].toLowerCase()) + 1); if (!out.has(k)) out.set(k, m[0]); }
+    for (const m of t.matchAll(/(?<=[\p{Ll}\p{N},;:] )(?!I['’])\p{Lu}[\p{L}'’-]+/gu)) { const k = m[0].toLowerCase().replace(/['’]s$/, ''); if (!NUMS.includes(k) && !NTHS.includes(k)) out.set(k, m[0]); }
+    return out;
+  };
+  const a = facts(before), b = facts(after);
+  const has = (s, k) => /^[\d.:]+$/.test(k) ? new RegExp(`\\b(?:${NUMS[k - 1] || k}|${NTHS[k - 1] || k})\\b`, 'i').test(s) : s.toLowerCase().includes(k);
+  const only = (x, y, s) => [...x].filter(([k]) => !y.has(k) && !has(s, k)).map(([, v]) => v);
+  return { gone: only(a, b, after), added: only(b, a, before) };
+}
+let rewrite = null;
+function showRewrite(r, old, text, style, provider, fallbackFrom) {
+  const part = (a, i, b, j) => { const p = document.createRange(); p.setStart(a, i); p.setEnd(b, j); return p.cloneContents(); };
+  mode = 'rewrite'; rewrite = { r, old, text, style, note: fallbackFrom || provider === 'claude' ? `${style} with ${modelName(provider, fallbackFrom)}` : '' };
+  const box = el('span', 'new', text);
+  reviewEl.replaceChildren(part(editor, 0, r.startContainer, r.startOffset), box, part(r.endContainer, r.endOffset, editor, editor.childNodes.length));
+  editor.hidden = true; reviewEl.hidden = false; $('#rwbar').hidden = false; $('#rwShow').textContent = 'Show old text';
+  $('#rwTitle').textContent = `${style}${fallbackFrom ? `, by ${AI_NAMES[provider]}` : ''}: ${countWords(text)} words, was ${countWords(old)}`;
+  const f = factDiff(old, text), quote = list => list.slice(0, 5).map(x => `“${x}”`).join(', ');
+  $('#rwFacts').textContent = [f.gone.length && `Not in the new text: ${quote(f.gone)}.`, f.added.length && `Not in the old text: ${quote(f.added)}.`].filter(Boolean).join(' ');
+  renderPanel(); updateTcBar(); refreshMarks();
+  const top = box.getBoundingClientRect().top; if (top < 60 || top > innerHeight - 120) scrollBy(0, top - 120);
+  status(fallbackFrom ? `Claude failed (${fallbackFrom}).` : 'Keep the new or the old text.');
+}
+$('#rwShow').onclick = () => {
+  const box = reviewEl.querySelector('.new'), old = $('#rwShow').textContent === 'Show old text';
+  box.textContent = old ? rewrite.old : rewrite.text; $('#rwShow').textContent = old ? 'Show new text' : 'Show old text';
+};
+function endRewrite(keep) {
+  const { r, text, style, note } = rewrite;
+  mode = 'write'; $('#rwbar').hidden = reviewEl.hidden = true; editor.hidden = false;
+  if (keep) {
+    const before = document.createRange(); before.setStart(editor, 0); before.setEnd(r.startContainer, r.startOffset);
+    const caret = before.toString().length;
+    applyRevision(r, text, '⌘Z brings back the old text.', 'The new text is the same as the old text.', true);
+    editor.focus({ preventScroll: true }); setCaretOffset(caret);
+  } else { renderPanel(); updateTcBar(); refreshMarks(); status('You kept the old text.'); }
+  if (note) chatNote(`${note}: you kept the ${keep ? 'new' : 'old'} text.`, `The user asked for the text in the style "${style}" and kept the ${keep ? 'new text. Read the file again before you edit it.' : 'old text.'}`);
+}
+$('#rwOld').onclick = () => endRewrite(false); $('#rwNew').onclick = () => endRewrite(true);
+
+/* reader check: Claude reads the text as the person who will get it, and adds comments */
+const READER_SYSTEM = 'You read a draft as its reader, before it is sent. The user gives you the reader, what the writer wants from the reader, and the draft. Do not rewrite the draft. Reply with only a JSON array of at most 4 items, most important first: [{"quote":"...","note":"..."}]. "quote" is copied exactly from the draft, 3 to 12 words from one line. "note" is what this reader would ask, miss or misread there, in one or two short sentences to the writer. Skip spelling and grammar. Skip small points: no item is better than a weak item. If the reader can act on the draft as it is, reply [].';
+function openReader() {
+  if (!native || !handle?.path) return status('Reader check needs the Mac app.');
+  if (mode !== 'write') return status('Finish the review first.');
+  $('#readerWho').value = chat.reader?.who || ''; $('#readerGoal').value = chat.reader?.goal || '';
+  $('#reader').hidden = false; $('#readerWho').focus();
+}
+async function readerCheck() {
+  if (asking || aiBusy) return status('Claude is still working. Press ⌘. to stop.');
+  const who = $('#readerWho').value.trim(), goal = $('#readerGoal').value.trim(), map = textMap(); let notes, error;
+  $('#reader').hidden = true; editor.focus({ preventScroll: true });
+  if (!map.text.trim()) return status('There is no text to read.');
+  chat.reader = { who, goal }; saveChat();
+  aiBusy = true; aiStopped = false; editor.contentEditable = 'false'; status('Claude reads the text… ⌘. stops');
+  try {
+    notes = parseList(await call('ai', { provider: 'claude', model: prefs.claudeModel || 'sonnet', dir: fileDir(), system: READER_SYSTEM,
+      prompt: `Reader: ${who || 'a busy person who sees this subject for the first time'}\nWhat the writer wants: ${goal || 'not given; find it in the draft'}\n\nDraft:\n${map.text.trim()}` }));
+    if (!notes) error = 'the reply was not readable';
+  } catch (e) { error = String(e.message || e); }
+  endAi();
+  if (aiStopped) return status('Stopped.');
+  if (error) return status('Claude: ' + short(error, 200));
+  if (mode !== 'write' || textMap().text !== map.text) return status('The text changed while Claude was reading. Try again.');
+  notes = notes.filter(x => x?.note).slice(0, 4);
+  const n = notes.length, what = `Reader check${who ? ` (${short(who, 40)})` : ''}: ${n ? `${n} comment${n === 1 ? '' : 's'}` : 'no comments'}.`;
+  if (n) {
+    pushUndo(); lastUndo = 0;
+    for (const { quote, note } of notes) addNote(quote, 'Claude: ' + note);
+    editor.normalize(); changed(); showPanel(true);
+  }
+  chatNote(what, `${what}${notes.map(x => `\n- on "${x.quote}": ${x.note}`).join('')}`);
+  status(n ? `Claude added ${n} comment${n === 1 ? '' : 's'}. ⌘Z removes ${n === 1 ? 'it' : 'them'}.` : 'No comments: this reader can act on the text as it is.');
+}
+function addNote(quote, text) {  // on the words; in the comment that is there already; or at the end, if the words are not found
+  const map = textMap(), i = quote ? map.text.indexOf(quote) : -1, end = document.createRange();
+  end.setStartBefore(editor.querySelector('br.sentinel'));
+  const r = i < 0 ? end : mapRange(map, i, i + quote.length), a = i >= 0 && anchors().find(a => r.intersectsNode(a));
+  if (a) a.dataset.cs = JSON.stringify([...JSON.parse(a.dataset.cs), text]); else putComment(r, text);
+}
+$('#readerCancel').onclick = () => { $('#reader').hidden = true; editor.focus(); };
+$('#readerGo').onclick = readerCheck;
+$('#reader').addEventListener('keydown', e => {
+  if (e.key === 'Escape') $('#readerCancel').click();
+  if (e.key === 'Enter' && !e.isComposing && e.target.nodeName === 'INPUT') { e.preventDefault(); readerCheck(); }
+});
+
 // when Claude fails: Ollama if it is running, otherwise Apple Intelligence
 async function aiFallback() {
   const models = await call('ollamaModels').catch(() => []);
