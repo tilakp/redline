@@ -28,7 +28,7 @@ that you accept or reject one change at a time.
 - **Spelling and grammar** (Mac app). macOS's own checker underlines spelling and grammar mistakes as you type. Edit > Spelling and Grammar changes it.
 - **AI suggestions** (Mac app). **Proofread** (⌥⌘P) fixes spelling, grammar and punctuation. **Tighten** (⌥⌘T) removes fillers, weasel words and hedges. They work on the selection, or on the whole text if nothing is selected. Each change comes in as a tracked change that you accept or reject. **Settings** (⌘,) picks the model: **Claude** (the default: Sonnet, Haiku or Opus, through a lean Claude Code call of about 800 tokens per paragraph), **Ollama** (any local model) or **Apple Intelligence** (on-device). If Claude fails, for example at a usage limit, Redline uses Ollama if it is running, otherwise Apple Intelligence.
 - **Syntax highlight** (Mac app, View menu). Colors nouns, verbs, adjectives, adverbs and conjunctions, like iA Writer, with Apple's on-device language tools.
-- **Ask Claude from the app** (⌘K, Mac app). Type a request ("tighten this", "address my comments"). The app runs [Claude Code](https://claude.com/claude-code) on the open file with your existing login, commits before and after with git, and shows the edits for review. ⌘. stops it.
+- **Chat with Claude in the side bar** (⌘K, Mac app). The Claude tab, next to Comments, keeps one chat per file. Type a request ("tighten this", "address my comments"), then follow up ("shorter", "why did you cut that?"): Claude remembers the chat. Selected text goes with your request. The app runs [Claude Code](https://claude.com/claude-code) on the open file with your existing login, commits before and after with git, and shows the edits for review. ⌘. stops it. The chat also lists Proofread and Tighten runs with Claude and Claude's comment replies (click one to see the comment), and Claude gets them with your next request. **New chat** starts over. The chat is kept in the app, not in your file.
 - **New from clipboard** (⇧⌘N, Mac app). Makes a new draft in your drafts folder from the copied text, for text that someone sent you.
 - **Past versions** (Mac app). Pick any git round of the file to see it as tracked changes against today's text. Accept all restores it.
 - **Open Recent**, and a warning with **Save as…** when the open file is moved or deleted.
@@ -83,7 +83,7 @@ Drafts folder: ~/writing
 | ⌥⌘C | Show or hide comments |
 | ⇧⌘E | Track changes on or off |
 | ⇧⌘C | Copy clean text for email |
-| ⌘K / ⌘. | Ask Claude / stop (Mac app) |
+| ⌘K / ⌘. | Chat with Claude in the side bar / stop (Mac app) |
 | ⌥⌘P / ⌥⌘T | Proofread / Tighten with AI (Mac app) |
 | ⌘, | Settings: which AI model (Mac app) |
 | ⇧⌘N | New from clipboard (Mac app) |

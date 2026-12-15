@@ -81,8 +81,10 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
                 runProcess("/usr/bin/git", body["args"] as? [String] ?? [], in: body["dir"] as? String ?? "", reply: replyHandler)
             case "claude":
                 // Claude Code in headless mode: the prompt goes in on stdin; it may only read and edit files
-                let args = ["claude", "-p", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Edit",
-                            "--append-system-prompt", body["system"] as? String ?? ""]
+                // JSON output gives the session id, so a follow-up can continue the same session with --resume
+                var args = ["claude", "-p", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Edit",
+                            "--output-format", "json", "--append-system-prompt", body["system"] as? String ?? ""]
+                if let resume = body["resume"] as? String, !resume.isEmpty { args += ["--resume", resume] }
                 claude = runProcess("/usr/bin/env", args, in: body["dir"] as? String ?? "",
                                     input: body["prompt"] as? String ?? "", reply: replyHandler)
             case "ai":

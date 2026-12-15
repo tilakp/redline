@@ -97,6 +97,25 @@
   #panel q { display: block; color: var(--dim); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #panel p { margin: 4px 0 0; white-space: pre-wrap; }
   #panel small { display: block; margin-top: 4px; color: var(--dim); font-size: 11px; }
+  #panel .tabs { display: flex; gap: 2px; align-items: center; margin: -10px -6px 12px; border-bottom: 1px solid var(--line); }
+  #panel .tabs button { border-radius: 0; padding: 6px 8px; border-bottom: 2px solid transparent; }
+  #panel .tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
+  #panel .tabs .grow { flex: 1; }
+  #panel.claude:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 12px; }
+  #chat { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  #chatList { flex: 1; overflow-y: auto; }
+  #chatList .msg { padding: 6px 0; }
+  #chatList .msg.you p { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin-left: 24px; }
+  #chatList .msg.you q { margin-left: 24px; }
+  #chatList .msg.note small { margin: 0; }
+  #chatList .msg.note small.link { cursor: pointer; } #chatList .msg.note small.link:hover { color: var(--fg); }
+  #chatList .msg.working button { font-size: 11px; padding: 2px 6px; margin-left: 4px; }
+  #chatSel { display: flex; gap: 4px; align-items: center; margin-top: 8px; color: var(--dim); font-size: 11px; }
+  #chatSel span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
+  #chatSel button { font-size: 11px; padding: 0 4px; }
+  #chatInput { margin-top: 6px; height: 64px; resize: none; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
+               padding: 6px 8px; font: 13px/1.4 -apple-system, sans-serif; outline: none; }
+  #chatInput:focus { border-color: var(--accent); }
   #banner, #missing { position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 25; display: flex; gap: 6px; align-items: center;
             padding: 8px 10px 8px 14px; background: var(--note-bg); border: 1px solid var(--del); border-radius: 8px;
             font: 13px -apple-system, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,.15); }
@@ -132,16 +151,15 @@
   #stylewords details { color: var(--dim); } #stylewords details div { max-height: 140px; overflow-y: auto; margin-top: 4px; font-size: 12px; }
   #verList { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; }
   #verList button { text-align: left; color: var(--fg); padding: 6px 8px; } #verList button small { color: var(--dim); margin-right: 10px; }
-  #ask textarea { height: 90px; }
   body.asking #askBtn { color: var(--accent); }
-  #compare, #stylewords, #versions, #ask, #settings { position: fixed; z-index: 30; left: 50%; top: 18vh; transform: translateX(-50%); width: min(560px, 90vw);
+  #compare, #stylewords, #versions, #settings { position: fixed; z-index: 30; left: 50%; top: 18vh; transform: translateX(-50%); width: min(560px, 90vw);
              display: flex; flex-direction: column; gap: 8px; padding: 16px; background: var(--note-bg); border: 1px solid var(--line);
              border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,.25); font: 13px -apple-system, sans-serif; color: var(--fg); }
-  #compare small, #stylewords small, #versions small, #ask small, #settings small { color: var(--dim); }
-  #compare textarea, #stylewords textarea, #versions textarea, #ask textarea { height: 220px; resize: vertical; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
+  #compare small, #stylewords small, #versions small, #settings small { color: var(--dim); }
+  #compare textarea, #stylewords textarea, #versions textarea { height: 220px; resize: vertical; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
                       padding: 8px; font: 13px/1.5 var(--font); outline: none; }
-  #compare .row, #stylewords .row, #versions .row, #ask .row, #settings .row { display: flex; gap: 6px; } #compare .grow, #stylewords .grow, #versions .grow, #ask .grow, #settings .grow { flex: 1; }
-  #compare .primary, #stylewords .primary, #versions .primary, #ask .primary, #settings .primary { background: var(--accent); color: #fff; }
+  #compare .row, #stylewords .row, #versions .row, #settings .row { display: flex; gap: 6px; } #compare .grow, #stylewords .grow, #versions .grow, #settings .grow { flex: 1; }
+  #compare .primary, #stylewords .primary, #versions .primary, #settings .primary { background: var(--accent); color: #fff; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -183,7 +201,7 @@
   <span id="fname"></span><span id="status"></span>
   <span class="grow"></span>
   <span id="words"></span>
-  <button id="askBtn" title="Ask Claude to edit this file (⌘K)" hidden>Ask Claude</button>
+  <button id="askBtn" title="Chat with Claude about this file (⌘K)" hidden>Ask Claude</button>
   <button id="trackBtn" title="Track your edits (⇧⌘E)">Track changes</button>
   <button id="panelBtn" title="Show or hide comments (⌥⌘C)">Comments</button>
   <button id="focusBtn" title="Dim all but the current sentence or paragraph (⌘D)">Focus</button>
@@ -206,7 +224,17 @@
 </div>
 
 <button id="selbtn" hidden>✱ Comment</button>
-<aside id="panel" hidden><div id="panelList"></div></aside>
+<aside id="panel" hidden>
+  <div class="tabs" hidden><button id="tabComments">Comments</button><button id="tabClaude">Claude</button>
+    <span class="grow"></span><button id="chatNew" title="Start a new chat. Claude forgets this one.">New chat</button></div>
+  <div id="panelList"></div>
+  <div id="chat" hidden>
+    <div id="chatList"></div>
+    <div id="chatSel" hidden><span></span><button title="Do not send the selection">✕</button></div>
+    <textarea id="chatInput" placeholder="Ask Claude to edit this file…"></textarea>
+    <small>⏎ sends · ⇧⏎ new line · Claude remembers this chat</small>
+  </div>
+</aside>
 
 <div id="compare" hidden>
   <b>Compare with another version</b>
@@ -246,12 +274,6 @@
   <div class="row"><span class="grow"></span><button id="verCancel">Cancel</button></div>
 </div>
 
-<div id="ask" hidden>
-  <b>Ask Claude</b>
-  <small>Claude edits this file, and you review the changes here. Selected text is sent with your request.</small>
-  <textarea placeholder="Make this shorter and friendlier. Address my comments."></textarea>
-  <div class="row"><span class="grow"></span><button id="askCancel">Cancel</button><button id="askGo" class="primary">Ask</button></div>
-</div>
 
 <div id="settings" hidden>
   <b>Settings</b>
@@ -503,6 +525,7 @@ async function openHandleNow(h, freshBaseline) {
   $('#empty').hidden = true; $('#wrap').hidden = false; $('#bar').hidden = false;
   $('#fname').textContent = h.name; document.title = h.name + ' · Redline';
   prefs.hideComments = true;  // each file opens for writing: comments show only when you ask
+  loadChat();
   applyPrefs();
   show(text);
   checkBackup(text);
@@ -806,7 +829,7 @@ function threadLine(text) {
 
 function renderPanel() {
   const open = mode === 'write' ? anchors() : [];
-  $('#panelBtn').textContent = 'Comments' + (open.length ? ` (${open.length})` : '');
+  $('#panelBtn').textContent = $('#tabComments').textContent = 'Comments' + (open.length ? ` (${open.length})` : '');
   const list = [el('h3', '', `Open · ${open.length}`)];
   for (const a of open) {
     const d = el('div', 'item open'); d.anchor = a; a.item = d;
@@ -826,7 +849,7 @@ function renderPanel() {
   if (!open.length) list.push(el('small', '', 'Select text and click ✱ Comment.'));
   list.push(el('h3', '', `Resolved · ${resolvedLog.length}`));
   for (const e of [...resolvedLog].reverse()) {
-    const d = el('div', 'item');
+    const d = el('div', 'item'); d.dataset.log = JSON.stringify(e);
     if (e.quote) d.append(el('q', '', e.quote));
     for (const c of e.thread || []) d.append(el('p', /^claude:/i.test(c) ? 'claude' : '', c.replace(/^claude:\s*/i, '')));
     d.append(el('small', '', `Resolved by ${e.by || '?'}${e.date ? ' · ' + e.date : ''}`));
@@ -838,7 +861,7 @@ function renderPanel() {
 function activate(a, on) { a.classList.toggle('active', on); a.item?.classList.toggle('active', on); }
 function flash(a) { activate(a, true); setTimeout(() => activate(a, false), 1500); }
 // one setting shows or hides everything about comments: the highlights and the panel
-function showPanel(show) { prefs.hideComments = !show; applyPrefs(); }
+function showPanel(show, tab = 'comments') { prefs.hideComments = !show; if (show) prefs.panelTab = tab; applyPrefs(); }
 $('#panelBtn').onclick = () => toggleComments();
 editor.addEventListener('mouseover', e => { const a = e.target.closest('mark, .pin'); if (a) activate(a, true); });
 editor.addEventListener('mouseout', e => { const a = e.target.closest('mark, .pin'); if (a) activate(a, false); });
@@ -921,6 +944,7 @@ function enterReview(current) {
   segs = diffSegments(b.body, c.body);
   resolvedLog = c.log; // log changes are always kept
   newlyResolved = Math.max(0, c.log.length - b.log.length);
+  noteClaudeComments(b, c);
   renderPanel();
   document.body.classList.add('reviewing');
   editor.hidden = true; reviewEl.hidden = false; $('#reviewbar').hidden = false;
@@ -996,6 +1020,9 @@ function applyPrefs() {
   $('#fontBtn').textContent = { duo: 'Duo', serif: 'Serif', sans: 'Sans' }[prefs.font || 'duo'];
   document.body.classList.toggle('hide-comments', !!prefs.hideComments);
   $('#panel').hidden = !!prefs.hideComments || !handle;  // no panel on the start screen
+  const chatTab = !!native && prefs.panelTab === 'claude';  // the Claude tab needs the Mac app
+  $('#panel').classList.toggle('claude', chatTab); $('#panelList').hidden = chatTab; $('#chat').hidden = !chatTab;
+  $('#tabComments').classList.toggle('on', !chatTab); $('#tabClaude').classList.toggle('on', chatTab); $('#chatNew').hidden = !chatTab;
   document.body.classList.toggle('panel-open', !prefs.hideComments && !!handle);
   document.body.classList.toggle('tracking', !!prefs.track);
   $('#trackBtn').textContent = prefs.track ? 'Tracking changes' : 'Track changes';
@@ -1004,7 +1031,7 @@ function applyPrefs() {
 }
 $('#themeBtn').onclick = () => { prefs.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; applyPrefs(); };
 $('#fontBtn').onclick = () => { const f = ['duo', 'serif', 'sans']; prefs.font = f[(f.indexOf(prefs.font || 'duo') + 1) % 3]; applyPrefs(); };
-const toggleComments = () => showPanel(!!prefs.hideComments);
+const toggleComments = () => showPanel(!!prefs.hideComments || (!!native && prefs.panelTab === 'claude'));
 document.addEventListener('keydown', e => { if (e.metaKey && e.altKey && e.code === 'KeyC') { e.preventDefault(); toggleComments(); } });
 $('#fullBtn').onclick = () => native ? call('fullscreen') : document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 applyPrefs();
@@ -1474,44 +1501,160 @@ const ASK_RULES = `You are editing a Markdown draft that is open in the Redline 
 - Do not run git: Redline commits before and after your edit.
 - When you are done, reply with one or two short sentences that say what you changed.`;
 let asking = false, stopping = false;
+
+/* Claude tab: one chat per file, kept in app storage (not in the file). Follow-ups continue the same Claude Code session. */
+let chat = { session: '', msgs: [] }, askSel = '';
+const chatKey = () => 'chat:' + handle.path;
+function loadChat() {
+  chat = (handle?.path && JSON.parse(localStorage.getItem(chatKey()) || 'null')) || { session: '', msgs: [] };
+  askSel = ''; renderChat();
+}
+function saveChat() { if (handle?.path) localStorage.setItem(chatKey(), JSON.stringify(chat)); }
+function chatAdd(m) { const x = { t: Date.now(), ...m }; chat.msgs.push(x); saveChat(); renderChat(); return x; }
+// a note is something that happened outside the chat; Claude gets it with the next request
+const chatNote = (text, ctx, link) => chatAdd({ who: 'note', text, ctx, link });
+const short = (s, n = 60) => { s = s.replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+function renderChat() {
+  const list = chat.msgs.map(m => {
+    const d = el('div', 'msg ' + m.who);
+    if (m.who === 'you') { if (m.sel) d.append(el('q', '', m.sel)); d.append(el('p', '', m.text)); }
+    else if (m.who === 'claude') { d.append(el('p', 'claude', m.text)); if (m.meta) d.append(el('small', '', m.meta)); }
+    else { const n = el('small', m.link ? 'link' : '', m.text); if (m.link) { n.title = 'Show'; n.onclick = () => chatLink(m.link); } d.append(n); }
+    return d;
+  });
+  if (asking) {
+    const d = el('div', 'msg working'), s = el('small', '', 'Claude is working…'), b = el('button', '', 'Stop');
+    b.onclick = stopClaude; s.append(b); d.append(s); list.push(d);
+  }
+  if (!list.length) list.push(el('small', '', 'Ask Claude to edit this file, then follow up: Claude remembers the chat. Selected text goes with your request. You review each edit.'));
+  $('#chatList').replaceChildren(...list);
+  $('#chatList').scrollTop = $('#chatList').scrollHeight;
+  $('#chatSel').hidden = !askSel; $('#chatSel span').textContent = `With selection: “${short(askSel, 80)}”`;
+}
+function chatLink(l) {
+  if (mode !== 'write') return status('Finish the review first.');
+  showPanel(true);
+  if (l.comment) {
+    const a = anchors().find(a => JSON.parse(a.dataset.cs).includes(l.comment));
+    if (!a) return status('That comment is no longer open.');
+    a.scrollIntoView({ block: 'center', behavior: 'smooth' }); a.item?.scrollIntoView({ block: 'nearest' }); flash(a);
+  }
+  if (l.log) [...$('#panelList').children].find(d => d.dataset.log === l.log)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+// Claude's comment replies and resolved comments, from Ask Claude or from Claude Code in a terminal
+function claudeComments(body) {
+  const out = [];
+  for (const m of body.matchAll(/(?:\{==([\s\S]*?)==\})?((?:\{>>[\s\S]*?<<\})+)/g))
+    for (const c of m[2].match(/\{>>[\s\S]*?<<\}/g)) { const t = c.slice(3, -3); if (/^claude:/i.test(t)) out.push({ quote: m[1] || '', text: t }); }
+  return out;
+}
+function noteClaudeComments(b, c) {
+  if (!native || !handle?.path) return;
+  const seen = claudeComments(b.body).map(x => x.quote + '\n' + x.text);
+  for (const x of claudeComments(c.body)) {
+    const i = seen.indexOf(x.quote + '\n' + x.text);
+    if (i >= 0) { seen.splice(i, 1); continue; }
+    const on = x.quote ? ` on “${short(x.quote, 40)}”` : '';
+    chatNote(`Claude replied to a comment${on}: ${short(x.text.replace(/^claude:\s*/i, ''), 120)}`,
+      `Claude replied to the comment${on}: "${x.text}"`, { comment: x.text });
+  }
+  for (const e of c.log.slice(b.log.length)) if (/claude/i.test(e.by || '')) {
+    const on = e.quote ? ` on “${short(e.quote, 40)}”` : '', last = (e.thread || []).at(-1) || '';
+    chatNote(`Claude resolved a comment${on}: ${short(last.replace(/^claude:\s*/i, ''), 120)}`,
+      `Claude resolved the comment${on}: ${JSON.stringify(e.thread || [])}`, { log: JSON.stringify(e) });
+  }
+}
+function noteAiRun(kind, provider, fallbackFrom, before, after) {
+  const ch = diffSegments(before, after).filter(s => s.eq === undefined);
+  const who = provider === 'claude' ? `Claude ${{ sonnet: 'Sonnet', haiku: 'Haiku', opus: 'Opus' }[prefs.claudeModel || 'sonnet'] || ''}`.trim() : AI_NAMES[provider];
+  const what = `${kind === 'proofread' ? 'Proofread' : 'Tighten'} with ${who}${fallbackFrom ? ` (Claude failed: ${short(fallbackFrom, 50)})` : ''}`;
+  const n = ch.length ? `${ch.length} change${ch.length === 1 ? '' : 's'} shown as tracked changes` : 'no changes';
+  const list = ch.slice(0, 30).map(s => `- "${s.del || ''}" → "${s.ins || ''}"`).join('\n');
+  chatNote(`${what}: ${n}.`, `${what} suggested these changes (the user accepts or rejects each one):\n${list || '- none'}`);
+}
+
 function openAsk() {
   if (!native || !handle?.path) return status('Ask Claude needs the Mac app.');
-  if (asking) return status('Claude is still working. Press ⌘. to stop.');
-  if (mode !== 'write') return status('Finish the review first.');
-  $('#ask').hidden = false; $('#ask textarea').focus(); $('#ask textarea').select();
+  showPanel(true, 'claude'); renderChat();
+  $('#chatInput').focus();
 }
 async function askClaude(instruction) {
-  const sel = getSelection(), picked = sel.rangeCount && !sel.isCollapsed && editor.contains(sel.anchorNode) ? sel.toString() : '';
-  const prompt = `File: ${handle.path}\n\n${instruction}` + (picked ? `\n\nThe user selected this text:\n<selection>\n${picked}\n</selection>` : '');
-  const name = handle.name;
+  const picked = askSel, name = handle.name;
+  const notes = chat.msgs.filter(m => m.who === 'note' && !m.sent);
+  const ctx = notes.length ? `Since your last reply, in Redline:\n${notes.map(m => m.ctx || m.text).join('\n')}\n\n` : '';
+  const prompt = `File: ${handle.path}\n\n${ctx}${instruction}` + (picked ? `\n\nThe user selected this text:\n<selection>\n${picked}\n</selection>` : '');
+  notes.forEach(m => m.sent = true);
+  chatAdd({ who: 'you', text: instruction, sel: picked ? short(picked, 120) : '' });
+  askSel = ''; $('#chatInput').value = '';
   asking = true; stopping = false; document.body.classList.add('asking'); $('#askBtn').textContent = 'Stop Claude';
-  editor.contentEditable = 'false';
+  editor.contentEditable = 'false'; renderChat();
   status('Claude is working… (⌘. to stop)');
   try {
     await flushSave();
     await git('add', '--', name).then(() => git('commit', '-qm', `you: ${name} before edit`, '--', name)).catch(() => {});
-    const reply = await call('claude', { dir: fileDir(), prompt, system: `${ASK_RULES}\nToday is ${new Date().toLocaleDateString('sv')}.` });
+    const parse = s => { try { return JSON.parse(s); } catch { return null; } };
+    const run = async () => {
+      let res;
+      try { res = parse(await call('claude', { dir: fileDir(), prompt, resume: chat.session, system: `${ASK_RULES}\nToday is ${new Date().toLocaleDateString('sv')}.` })); }
+      catch (e) { res = parse(e.message); if (!res) throw e; }
+      if (!res) throw new Error('no reply');
+      if (res.is_error) throw new Error(res.result || res.subtype || 'failed');
+      return res;
+    };
+    let res;
+    try { res = await run(); }
+    catch (e) {  // the saved session is gone (for example, Claude Code cleaned it up): start a new one
+      if (!chat.session || stopping || !/no conversation found/i.test(e.message)) throw e;
+      chat.session = ''; res = await run();
+    }
+    chat.session = res.session_id || chat.session;
     await git('commit', '-qm', `claude: ${instruction.split('\n')[0].slice(0, 60)}`, '--', name).catch(() => {});
+    const m = chatAdd({ who: 'claude', text: (res.result || '').trim() || 'Done.' });
     await poll();
-    const msg = reply.trim().replace(/\s+/g, ' ');
-    status(msg.length > 160 ? msg.slice(0, 157) + '…' : msg || 'Claude is done.');
-    $('#status').title = reply.trim();
-  } catch (e) { status(stopping || e.message === 'terminated' ? 'Stopped.' : 'Claude: ' + e.message.trim().slice(0, 160)); }
+    const n = mode === 'review' ? segs.filter(s => s.eq === undefined).length : 0;
+    m.meta = n ? `${n} change${n === 1 ? '' : 's'} to review` : 'No changes to the file';
+    saveChat();
+    status(n ? 'Claude is done. Review the changes.' : 'Claude is done.');
+  } catch (e) {
+    const msg = stopping || e.message === 'terminated' ? 'Stopped.' : 'Claude: ' + short(e.message, 200);
+    chatNote(msg); status(msg);
+  }
   asking = false; document.body.classList.remove('asking'); $('#askBtn').textContent = 'Ask Claude';
   if (!document.body.classList.contains('preview-final')) editor.contentEditable = 'plaintext-only';
+  renderChat();
 }
 const stopClaude = () => {  // stops Ask Claude or an AI suggestion
   if (asking) { stopping = true; call('claudeStop'); }
   if (aiBusy) { aiStopped = true; call('aiStop'); }
 };
-$('#askGo').onclick = () => { const t = $('#ask textarea').value.trim(); if (!t) return; $('#ask').hidden = true; askClaude(t); };
-$('#askCancel').onclick = () => { $('#ask').hidden = true; editor.focus(); };
-$('#ask textarea').addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#askGo').click(); }
-  if (e.key === 'Escape') $('#askCancel').click();
+function sendChat() {
+  const t = $('#chatInput').value.trim();
+  if (!t) return;
+  if (asking || aiBusy) return status('Claude is still working. Press ⌘. to stop.');
+  if (mode !== 'write') return status('Finish the review first, then send.');
+  askClaude(t);
+}
+$('#chatInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); }
+  if (e.key === 'Escape') { e.preventDefault(); editor.focus(); }
 });
+// the editor selection when you last left it goes with the request
+document.addEventListener('selectionchange', () => {
+  const s = getSelection();
+  if (mode !== 'write' || !s.rangeCount || !editor.contains(s.anchorNode)) return;
+  const t = s.isCollapsed ? '' : s.toString();
+  if (t !== askSel) { askSel = t; if (!$('#chat').hidden) renderChat(); }
+});
+$('#chatSel button').onclick = () => { askSel = ''; renderChat(); $('#chatInput').focus(); };
+$('#chatNew').onclick = () => {
+  if (asking) return status('Claude is still working. Press ⌘. to stop.');
+  chat = { session: '', msgs: [] }; saveChat(); renderChat(); $('#chatInput').focus();
+};
+$('#tabComments').onclick = () => showPanel(true);
+$('#tabClaude').onclick = () => openAsk();
+$('#panel .tabs').hidden = !native;
 $('#askBtn').addEventListener('mousedown', e => e.preventDefault());  // keep the selection
-$('#askBtn').onclick = () => asking ? stopClaude() : openAsk();
+$('#askBtn').onclick = () => asking ? stopClaude() : !prefs.hideComments && prefs.panelTab === 'claude' ? showPanel(false) : openAsk();
 $('#askBtn').hidden = !native;
 document.body.classList.toggle('native', !!native);
 document.addEventListener('keydown', e => {
@@ -1573,6 +1716,7 @@ async function aiSuggest(kind, fallbackFrom) {
   endAi();
   if (aiStopped) return status('Stopped.');
   applyRevision(r, out, fallbackFrom ? `Claude failed (${fallbackFrom}). Suggestions from ${name} shown as tracked changes.` : `Suggestions from ${name} shown as tracked changes.`, 'No changes suggested.');
+  if (fallbackFrom || provider === 'claude') noteAiRun(kind, provider, fallbackFrom, text, out);
   const c = document.createRange(); c.setStart(editor, 0); getSelection().removeAllRanges(); getSelection().addRange(c);
 }
 // when Claude fails: Ollama if it is running, otherwise Apple Intelligence
