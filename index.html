@@ -60,10 +60,11 @@
   .topbar .primary { background: var(--accent); color: #fff; }
 
   #bar { position: fixed; bottom: 0; left: 0; right: 0; display: flex; align-items: center; gap: 4px; padding: 10px 16px;
-         opacity: .35; transition: opacity .2s; font: 13px -apple-system, sans-serif; color: var(--dim); }
-  #bar:hover { opacity: 1; }
+         background: var(--bg); font: 13px -apple-system, sans-serif; color: var(--dim); }
+  #bar::before { content: ""; position: absolute; inset: auto 0 100%; height: 28px; background: linear-gradient(transparent, var(--bg)); pointer-events: none; }  /* the text fades out above the bar */
   #bar .grow { flex: 1; }
-  #bar > * { white-space: nowrap; }
+  #bar > * { white-space: nowrap; opacity: .35; transition: opacity .2s; }
+  #bar:hover > *, #status.loud { opacity: 1; } #status.loud { color: var(--del); }
   #bar > button { flex-shrink: 0; } #bar > #words { flex-shrink: 1; min-width: 80px; overflow: hidden; text-overflow: ellipsis; }
   #bar #fname, #bar #status { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #bar #fname { flex-shrink: 0; max-width: 220px; }
@@ -497,15 +498,15 @@ function diffSegments(oldText, newText) {
       out.splice(i, 2); i--;
     }
   }
-  // a change of only {== or ==} has no visible text: join it with the nearest change on the same line
-  const unseen = s => s.eq === undefined && !(s.del + s.ins).replace(/\{==|==\}|\{\+\+|\+\+\}|\{--|--\}/g, '');
+  // join a change that has one half of a mark, such as {== without ==}, with the change that has the other half:
+  // the work for one comment is one change, and you cannot accept half a mark
+  const net = (t, k) => t.split('{' + k).length - t.split(k + '}').length;
+  const whole = s => ['==', '++', '--'].every(k => net(s.del, k) === net(s.ins, k));
   for (let i = 0; i < out.length; i++) {
-    if (!unseen(out[i])) continue;
-    const j = out[i + 2] && !out[i + 1].eq.includes('\n') ? i : out[i - 2] && !out[i - 1].eq.includes('\n') ? i - 2 : -1;
-    if (j < 0) continue;
-    const [p, q, r] = out.slice(j, j + 3);
-    out.splice(j, 3, { del: p.del + q.eq + r.del, ins: p.ins + q.eq + r.ins, d: null });
-    i = j - 1;
+    if (out[i].eq !== undefined) continue;
+    let s = out[i], j = i;
+    for (; !whole(s) && out[j + 2]; j += 2) s = { del: s.del + out[j + 1].eq + out[j + 2].del, ins: s.ins + out[j + 1].eq + out[j + 2].ins, d: null };
+    if (j > i && whole(s)) out.splice(i, j - i + 1, s);
   }
   return out;
 }
@@ -542,7 +543,7 @@ async function whenIdle() {  // the result of Claude's work goes to the file and
 }
 async function openHandleNow(h, freshBaseline) {
   clearInterval(pollTimer);
-  handle = h; setMissing(false);
+  handle = h; dirty = false; setMissing(false);
   if (h.path) call('opened', { path: h.path });
   rec = await fileRecord(h);
   const f = await h.getFile();
@@ -578,7 +579,7 @@ $('#restoreBtn').onclick = async () => {
     await writeFile(b.text); await setBaseline(b.text);
     localStorage.removeItem(bkKey()); $('#banner').hidden = true;
     enterWrite(b.text);
-  } catch (e) { status('Restore failed: ' + e.message); }
+  } catch (e) { status('Restore failed: ' + e.message, true); }
   busy = false;
 };
 $('#copyBtn').onclick = async () => { const b = getBackup(); if (b) { await navigator.clipboard.writeText(splitDoc(b.text).body); status('Your version is copied'); } };
@@ -591,11 +592,12 @@ function show(text) {
 async function poll() {
   if (!handle || busy) return;
   try {
-    const f = await handle.getFile();
-    if (f.lastModified === lastMod) return;
+    const f = await handle.getFile(), back = missing; setMissing(false);
+    const same = () => { if (back && dirty) save(); };  // the file is back: save what you typed while it was not there
+    if (f.lastModified === lastMod) return same();
     lastMod = f.lastModified;
     const text = await f.text();
-    if (text === lastKnown) return;
+    if (text === lastKnown) return same();
     lastKnown = text;
     const conflict = dirty;
     clearTimeout(saveTimer); dirty = false;
@@ -603,7 +605,7 @@ async function poll() {
     if (conflict) checkBackup(text, 'The file changed while you were typing. Your version is kept.');
   } catch (e) {
     if (native ? !(await call('exists', { path: handle.path }).catch(() => true)) : e.name === 'NotFoundError') return setMissing(true);
-    status('Cannot read file: ' + e.message);
+    status('Cannot read file: ' + e.message, true);
   }
   setMissing(false);
 }
@@ -621,7 +623,7 @@ async function save() {
     if (getBackup()?.text === text) localStorage.removeItem(bkKey());
     if (edits === v) { dirty = false; if ($('#status').textContent === '· Editing…') status('Saved'); }  // a message about your last action stays
     else { clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); } // typed during the save
-  } catch (e) { status('Save failed: ' + e.message + '. Your text is kept as a backup.'); }
+  } catch (e) { status('Save failed: ' + e.message + '. Your text is kept as a backup.', true); }
   busy = false;
 }
 
@@ -1070,7 +1072,7 @@ $('#rejectAll').onclick = () => finishReview('r');
 $('#done').onclick = () => finishReview(null);
 
 /* ---------- chrome: status, words, prefs, files ---------- */
-function status(s) { $('#status').textContent = s ? '· ' + s : ''; }
+function status(s, loud) { const e = $('#status'); e.textContent = s ? '· ' + s : ''; e.title = s; e.classList.toggle('loud', !!loud); }  // loud: something failed
 const countWords = s => (s.match(/\S+/g) || []).length;
 const textOf = range => { const div = document.createElement('div'); div.append(range.cloneContents()); return plain(serialize(div)); };
 const measure = text => ({ n: countWords(text), q: (text.match(/\?+(?=["'”’)\]*_]*(?:\s|$))/g) || []).length });  // words and questions
@@ -1162,7 +1164,7 @@ async function copyForEmail() {
     if (native) await call('copy', { html, text });
     else await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]);
     status(part ? 'Selection copied as clean text' : 'Copied as clean text, ready for an email');
-  } catch (e) { status('Copy failed: ' + e.message); }
+  } catch (e) { status('Copy failed: ' + e.message, true); }
 }
 $('#copyBtn2').addEventListener('mousedown', e => e.preventDefault());  // keep the selection
 $('#copyBtn2').onclick = copyForEmail;
@@ -1290,6 +1292,7 @@ const STYLE_BUILTIN = {
   Hedges: 'I think, I believe, I feel, I guess, I suppose, it seems, it appears, perhaps, maybe, possibly, probably, fairly, relatively, more or less, to some extent, in a sense, tend to',
   'AI phrases': 'delve, delves, delving, tapestry, testament to, seamless, seamlessly, robust, vibrant, bustling, nestled, showcase, showcases, showcasing, underscores the, underscoring, fostering, harness the power, unlock the potential, unlock the power, unleash, embark on, navigate the complexities, navigating the complexities, ever-evolving, ever-changing, fast-paced, in today\'s world, in today\'s digital age, digital landscape, evolving landscape, intricate, intricacies, multifaceted, holistic, cutting-edge, groundbreaking, transformative, game-changing, revolutionize, supercharge, treasure trove, myriad, plethora, pivotal, crucial role, vital role, key takeaway, key takeaways, it\'s important to note, it is important to note, it\'s worth noting, it is worth noting, I hope this email finds you well, I hope this message finds you well, let\'s dive in, dive into, in conclusion, at its core, serves as a reminder, stands as a, setting the stage, resonate with, resonates with, meticulous, meticulously, here\'s the thing',
   'Difficult words': 'accompany = go with, accomplish = do, accordingly = so, acquire = get, additional = more, additionally = also, aforementioned = this, albeit = though, alleviate = ease, alteration = change, ameliorate = improve, amongst = among, anticipate = expect, apparent = clear, approximately = about, ascertain = find out, assist = help, assistance = help, at your earliest convenience = soon, attain = reach, attempt = try, cease = stop, cognizant = aware, commence = start, comprise = include, conceal = hide, consequently = so, constitute = make up, deem = think, demonstrate = show, depict = show, disseminate = share, elucidate = explain, endeavor = try, endeavour = try, enumerate = list, envisage = expect, equitable = fair, evident = clear, expedite = speed up, facilitate = help, finalize = finish, forthwith = now, functionality = features, furnish = give, furthermore = also, henceforth = from now on, herein = here, in accordance with = by, in addition to = besides, in close proximity to = near, in conjunction with = with, in excess of = more than, in lieu of = instead of, in receipt of = have, in the amount of = for, in the vicinity of = near, inception = start, incumbent upon = must, indicate = show, initiate = start, inquire = ask, leverage = use, liaise = work with, magnitude = size, methodology = method, modification = change, modify = change, moreover = also, necessitate = need, nevertheless = but, nonetheless = but, notify = tell, notwithstanding = despite, numerous = many, obtain = get, optimal = best, optimum = best, per annum = a year, pertaining to = about, peruse = read, please be advised that = (cut it), possess = have, preclude = prevent, prior to = before, procure = get, proficiency = skill, purchase = buy, rationale = reason, reimburse = pay back, relinquish = give up, remainder = rest, remuneration = pay, reside = live, retain = keep, solicit = ask for, stipulate = say, subsequent to = after, subsequently = later, substantial = large, substantiate = prove, sufficient = enough, terminate = end, thereafter = then, the majority of = most, transmit = send, transpire = happen, undertake = do, utilisation = use, utilise = use, utilization = use, utilize = use, vacate = leave, whereas = but, wherein = where, whilst = while, with reference to = about, with respect to = about',
+  'Hidden verbs': 'make a decision = decide, make the decision = decide, make decisions = decide, make a recommendation = recommend, make recommendations = recommend, make an assumption = assume, make assumptions = assume, make a change to = change, make changes to = change, make a modification to = change, make modifications to = change, make an improvement to = improve, make improvements to = improve, make an adjustment to = adjust, make adjustments to = adjust, make a payment = pay, make use of = use, make contact with = contact, make reference to = mention, make an attempt = try, make an effort to = try to, make arrangements for = arrange, make an announcement = announce, make a suggestion = suggest, make a comparison = compare, make a request = ask, make a choice = choose, make a selection = choose, make a determination = decide, give consideration to = consider, give approval = approve, give an explanation of = explain, give a description of = describe, give an indication of = show, give assistance to = help, give advice to = advise, have a discussion = talk, have a discussion about = discuss, have a conversation = talk, have an effect on = affect, have an impact on = affect, have a need for = need, have the ability to = can, have a tendency to = tend to, have knowledge of = know, have an understanding of = understand, have a preference for = prefer, take a decision = decide, take into consideration = consider, take a look at = look at, come to a decision = decide, come to an agreement = agree, come to the conclusion = conclude, come to a conclusion = conclude, reach a decision = decide, reach an agreement = agree, reach the conclusion = conclude, reach a conclusion = conclude, conduct a review of = review, conduct an analysis of = analyze, conduct an evaluation of = evaluate, conduct an investigation into = investigate, perform a review of = review, perform an analysis of = analyze, perform an evaluation of = evaluate, provide assistance = help, provide an explanation of = explain, provide a description of = describe, provide a summary of = summarize, provide a recommendation = recommend, provide support for = support, provide support to = support, carry out = do, carry out a review of = review, carry out an analysis of = analyze, in agreement with = agree with, in need of = need',
 };
 // passive voice: a form of "be", an optional adverb, then a past participle ("was decided", "is being built")
 const PASSIVE = 'Passive voice';
@@ -1309,9 +1312,15 @@ function longSentences(text) {  // [start, end, number of words]
   }
   return out;
 }
-// the usual endings of a word: utilize, utilizes, utilized, utilizing
-const forms = w => / |ly$/.test(w) ? [w] : [w, ...['s', 'es', 'ed', 'ing', w.at(-1) + 'ed', w.at(-1) + 'ing'].map(x => w + x),
-  ...(w.endsWith('e') ? [w + 'd', w.slice(0, -1) + 'ing'] : w.endsWith('y') ? [w.slice(0, -1) + 'ies', w.slice(0, -1) + 'ied'] : [])];
+// the usual endings of a word: utilize, utilizes, utilized, utilizing. In a phrase, the forms of its verb: make, makes, made, making a decision
+const VERBS = Object.fromEntries(['make makes made making', 'give gives gave given giving', 'have has had having', 'take takes took taken taking', 'come comes came coming', 'reach reaches reached reaching',
+  'conduct conducts conducted conducting', 'perform performs performed performing', 'provide provides provided providing', 'carry carries carried carrying'].map(v => [v.split(' ')[0], v.split(' ')]));
+const forms = w => {
+  const [verb, ...rest] = w.split(' ');
+  if (rest.length) return (VERBS[verb] || [verb]).map(v => [v, ...rest].join(' '));
+  return /ly$/.test(w) ? [w] : [w, ...['s', 'es', 'ed', 'ing', w.at(-1) + 'ed', w.at(-1) + 'ing'].map(x => w + x),
+    ...(w.endsWith('e') ? [w + 'd', w.slice(0, -1) + 'ing'] : w.endsWith('y') ? [w.slice(0, -1) + 'ies', w.slice(0, -1) + 'ied'] : [])];
+};
 const styleKey = s => s.toLowerCase().replace(/\s+/g, ' ').replace(/’/g, "'");
 let styleRe = null, styleTips = new Map();  // each word or phrase to find, with the text that you see when you point to it
 function buildStyleRe() {
@@ -1323,10 +1332,15 @@ function buildStyleRe() {
   for (const line of (prefs.styleWords || '').split('\n').map(l => l.trim()).filter(Boolean)) {
     if (line.startsWith('-')) forms(styleKey(line.slice(1).trim())).forEach(f => styleTips.delete(f)); else styleTips.set(styleKey(line), 'Your word');
   }
-  const esc = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+').replace(/'/g, "['’]"), by = {};  // by first letter: one long list makes each key press slow
-  for (const w of [...styleTips.keys()].sort((a, b) => b.length - a.length)) { const [c] = w; (by[c] ||= []).push(esc(w.slice(c.length))); }
-  const list = Object.entries(by).map(([c, rest]) => `${esc(c)}(?:${rest.join('|')})`);
-  styleRe = list.length ? new RegExp(`(?<![\\p{L}\\p{N}_'’-])(?:${list.join('|')})(?![\\p{L}\\p{N}_'’-])`, 'giu') : null;
+  const esc = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+').replace(/'/g, "['’]");
+  // a tree of letters (decid(?:ed|e)), the longest word first: one long list makes each key press slow
+  const tree = words => {
+    const by = new Map();
+    for (const w of words) { const [c = ''] = w; by.set(c, [...(by.get(c) || []), w.slice(c.length)]); }
+    return [...by].map(([c, rest]) => esc(c) + (rest.length > 1 ? `(?:${tree(rest)})` : esc(rest[0]))).join('|');
+  };
+  const words = [...styleTips.keys()].sort((a, b) => b.length - a.length);
+  styleRe = words.length ? new RegExp(`(?<![\\p{L}\\p{N}_'’-])(?:${tree(words)})(?![\\p{L}\\p{N}_'’-])`, 'giu') : null;
 }
 let styleHits = [];  // [range, tip]
 function stylePaint(map = textMap()) {
@@ -1960,7 +1974,7 @@ function applyEdits(text, edits) {
 }
 const AI_TASKS = {
   proofread: { label: 'Proofreading', task: 'Fix spelling, grammar and punctuation mistakes only. Do not change the wording, tone or meaning in any other way.' },
-  tighten: { label: 'Tightening', task: 'Make the text clearer and shorter: remove filler words and redundancies, and use the active voice where it reads better. Keep the meaning and the tone. If the text says that something is uncertain or that other people say it ("probably", "many people say"), keep that in few words. Do not make it a firm statement.' },
+  tighten: { label: 'Tightening', task: 'Make the text clearer and shorter: remove filler words and redundancies, and use the active voice where it reads better. If a noun hides the action, use the verb: "decide", not "make a decision". Keep the meaning and the tone. If the text says that something is uncertain or that other people say it ("probably", "many people say"), keep that in few words. Do not make it a firm statement. Keep a question as a question: "Can you check it?", not "Please check it?". Keep the exact limit of a date or a number: "before Friday" is not "by Friday".' },
   // writing styles: a task with a name. You see the new text, and you keep the new text or the old text
   brief: { label: 'Rewriting', name: 'Brief', about: 'For a busy reader: the main point first, then why it matters, then short facts.',
     task: 'Style: brief, for a busy reader. The first sentence gives the one thing that the reader must know or do. Then, only if the text gives a reason, one sentence that says why it matters to the reader. Then the other facts that the reader needs, as short bullets if there are three or more. Cut the rest. Short words, strong verbs, active voice. No labels such as "Why it matters". If there is a title or a subject line, make it six words or fewer.' },
@@ -2252,7 +2266,7 @@ ${mdToHtml(md)}
     if (!h) return;
     const w = await h.createWritable(); await w.write(html); await w.close();
     status('Exported ' + h.name);
-  } catch (e) { if (e.name !== 'AbortError') status('Export failed: ' + e.message); }
+  } catch (e) { if (e.name !== 'AbortError') status('Export failed: ' + e.message, true); }
 }
 $('#exportBtn').onclick = exportHtml;
 

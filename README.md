@@ -26,9 +26,9 @@ that you accept or reject one change at a time.
 - **Focus** (⌘D). Dims all but the current sentence or paragraph, and keeps the line in the middle of the screen.
 - **Go to a heading** (⌘J). Shows a list of the headings in the file. Pick one to go there.
 - **Word count.** Click it to see the time to read the text and the number of questions. Select text to count only that part.
-- **Style check** (⌥⇧⌘D). Strikes through fillers, redundancies, clichés, weasel words, hedges, AI phrases, difficult words and passive voice while you write, and shades sentences of more than 25 words. Point to a mark to see why it is there, or a simpler word. It runs on your computer and does not change the file. Click ✎ to turn groups on or off and add your own words.
+- **Style check** (⌥⇧⌘D). Strikes through fillers, redundancies, clichés, weasel words, hedges, AI phrases, difficult words, hidden verbs ("make a decision" for "decide") and passive voice while you write, and shades sentences of more than 25 words. Point to a mark to see why it is there, or a simpler word. It runs on your computer and does not change the file. Click ✎ to turn groups on or off and add your own words.
 - **Spelling and grammar** (Mac app). macOS's own checker underlines spelling and grammar mistakes as you type. Edit > Spelling and Grammar changes it.
-- **AI suggestions** (Mac app). **Proofread** (⌥⌘P) fixes spelling, grammar and punctuation. **Tighten** (⌥⌘T) removes fillers and redundancies, and keeps real doubts such as "probably". They work on the selection, or on the whole text if nothing is selected. Each change comes in as a tracked change that you accept or reject. **Settings** (⌘,) picks the model: **Claude** (the default: Sonnet, Haiku or Opus, through a lean Claude Code call of about 1,000 tokens per paragraph; it also gives a reason for each change), **Ollama** (any local model) or **Apple Intelligence** (on-device). If Claude fails, for example at a usage limit, Redline uses Ollama if it is running, otherwise Apple Intelligence.
+- **AI suggestions** (Mac app). **Proofread** (⌥⌘P) fixes spelling, grammar and punctuation. **Tighten** (⌥⌘T) removes fillers and redundancies, and keeps your questions, your deadlines and real doubts such as "probably". They work on the selection, or on the whole text if nothing is selected. Each change comes in as a tracked change that you accept or reject. **Settings** (⌘,) picks the model: **Claude** (the default: Sonnet, Haiku or Opus, through a lean Claude Code call of about 1,000 tokens per paragraph; it also gives a reason for each change), **Ollama** (any local model) or **Apple Intelligence** (on-device). If Claude fails, for example at a usage limit, Redline uses Ollama if it is running, otherwise Apple Intelligence.
 - **Writing styles** (⌥⌘S, Mac app). Writes the selection, or the whole text, again in a style: **Brief**, **Bottom line first**, **Plain language** or **Simplified Technical English**. The new text shows in place of the old text, with a warning if a number, a name or a link is different. Then you keep the new or the old text. It uses the same models as Proofread.
 - **Reader check** (Mac app, Review menu). Say who will read the text and what you want from this person. Claude reads it as that person, and adds a maximum of four comments where the reader would have a question or misread the text. It does not edit the text.
 - **Syntax highlight** (Mac app, View menu). Colors nouns, verbs, adjectives, adverbs and conjunctions, like iA Writer, with Apple's on-device language tools.
@@ -118,6 +118,14 @@ Resolved comments go in an HTML comment at the end of the file, one JSON object 
 {"quote":"growing fast","thread":["Need a number.","Claude: Added \"12%\"."],"by":"Claude","date":"2026-12-03"}
 -->
 ```
+
+## Tests
+
+```sh
+test/run.sh   # builds the Mac app and runs the checks in it
+```
+
+The tests use a temporary folder and their own storage. They do not call an AI model, and they do not touch your clipboard, settings or drafts.
 
 ## License
 

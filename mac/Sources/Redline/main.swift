@@ -68,7 +68,8 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             case "exists":
                 replyHandler(FileManager.default.fileExists(atPath: path), nil)
             case "opened":
-                NSDocumentController.shared.noteNewRecentDocumentURL(URL(fileURLWithPath: path))
+                // test files do not go into the user's Open Recent list
+                if ProcessInfo.processInfo.environment["REDLINE_TEST_JS"] == nil { NSDocumentController.shared.noteNewRecentDocumentURL(URL(fileURLWithPath: path)) }
                 replyHandler(true, nil)
             case "folder":
                 let panel = NSOpenPanel()
