@@ -436,7 +436,7 @@ final class EditorView: WKWebView {
     }
 
     func js(_ code: String, _ args: [String: Any] = [:]) {
-        webView.callAsyncJavaScript(code, arguments: args, in: nil, in: .page) { result in
+        webView.callAsyncJavaScript("try { \(code) } catch (e) { status(e.message, true); throw e }", arguments: args, in: nil, in: .page) { result in
             if case .failure(let error) = result { NSLog("Redline JS error: \(error)") }
         }
     }

@@ -12,6 +12,7 @@ native.postMessage = m => { if (!fake[m.op]) return real(m); asked.push(m); retu
 const said = []; let speak = u => { said.push(u.text.trim()); Promise.resolve().then(() => u.onend()); };
 Object.defineProperty(window, 'speechSynthesis', { value: { speak: u => speak(u), cancel() {} } }); window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
 
+const lost = []; addEventListener('unhandledrejection', e => lost.push(String(e.reason)));
 let count = 0; const bad = [];
 const is = (name, got, want = true) => {
   count++; const a = JSON.stringify(got), b = JSON.stringify(want);
@@ -114,7 +115,7 @@ async function run() {
       ['text', 'One| two\n', enter, 'One\n| two\n'], ['an empty file', '|', enter, '\n|'], ['a selection', 'One ⟦two\nthree⟧ four\n', enter, 'One \n| four\n'],
       ['Tab', '- one\n- t|wo\n', tab, '- one\n    - t|wo\n'], ['⇧Tab', '- one\n  - t|wo\n', back, '- one\n- t|wo\n'], ['Tab, more items', '- a\n⟦- b\n- c⟧\n', tab, '- a\n    ⟦- b\n    - c⟧\n'], ['Tab in text', 'a|b\n', tab, 'a\t|b\n'],
       ['bold', 'one ⟦two⟧ three\n', bold, 'one **⟦two⟧** three\n'], ['bold off', 'one **⟦two⟧** three\n', bold, 'one ⟦two⟧ three\n'], ['the word at the cursor', 'one tw|o three\n', bold, 'one **tw|o** three\n'], ['no word', 'one | three\n', bold, 'one **|** three\n'],
-      ['each line', '⟦# Title\n\n- one\n- two⟧\n', bold, '# **⟦Title**\n\n- **one**\n- **two⟧**\n'], ['each line, off', '# **⟦Title**\n\n- **one**\n- **two⟧**\n', bold, '# ⟦Title\n\n- one\n- two⟧\n'], ['bold words in it', '⟦One **two** three⟧ four\n', bold, '**⟦One two three⟧** four\n'],
+      ['each line', '⟦# Title\n\n- one\n- two⟧\n', bold, '# **⟦Title**\n\n- **one**\n- **two⟧**\n'], ['each line, off', '# **⟦Title**\n\n- **one**\n- **two⟧**\n', bold, '# ⟦Title\n\n- one\n- two⟧\n'], ['at the start of a heading', '|# Title\n', bold, '# **|Title**\n'], ['at the start of an empty item', '|- \n', bold, '- **|**\n'], ['bold words in it', '⟦One **two** three⟧ four\n', bold, '**⟦One two three⟧** four\n'],
       ['italic in bold', 'one **⟦two⟧** three\n', italic, 'one **_⟦two⟧_** three\n'], ['italic with a star, off', 'one *⟦two⟧* three\n', italic, 'one ⟦two⟧ three\n'], ['three stars, off', '***⟦two⟧***\n', bold, '*⟦two⟧*\n'],
       ['a link on the selected words', 'See ⟦the plan ⟧now\n', () => paste('https://example.com/a_(b)'), 'See [the plan](https://example.com/a_%28b%29)| now\n'],
       ['rich text', 'A | c\n', () => paste('x', '<p>One</p><ul><li>two</li></ul>'), 'A One\n\n- two| c\n'],
@@ -246,6 +247,7 @@ async function run() {
     is('a new name', [handle.path, await disk(to), await real({ op: 'exists', path: `${DIR}/drafts/${day} draft.md` }), chat.msgs.length, mode], [to, '# Budget\n\nFor Dana and the team.', false, 1, 'write']);
     await git('add', '.'); await git('commit', '-qm', 'renamed'); await openVersions(); is('the versions before the new name', $('#pickList').textContent.replace(/[\d: -]{16}/g, ''), 'renamedbudget');
     $('#pickList').lastChild.click(); await until(() => $('#status').textContent.includes('No differences')); is('open one of them', $('#status').textContent, '· No differences.');
+    prefs.draftsDir = DIR + '/gone'; fake.folder = () => DIR; await newDraft(); is('the folder is not there any more', [prefs.draftsDir, handle.path], [DIR, `${DIR}/${day} draft.md`]);
   });
 
   await test('read aloud, links and print', async () => {
@@ -342,6 +344,12 @@ async function run() {
     select('one'); type('two'); await flushSave(); await openVersions();
     is('a list of the versions', $('#pickList').textContent.endsWith('first'));
     $('#pickList button').click(); is('the differences show', await until(() => changes().length)); is('tracked changes', serialize(), 'Version {--two--}{++one++}.\n');
+  });
+
+  await test('errors', async () => {
+    is('no error without a message in all tests', lost, []);
+    await open('full.md', 'One.\n'); fake.write = () => { throw new Error('The disk is full.'); }; newDraft(); await pause(); delete fake.write;
+    is('a command that fails shows a red message', [$('#status').textContent, $('#status').className, handle.name], ['· The disk is full.', 'loud', 'full.md']);
   });
 
   return bad.length ? `${bad.join('\n')}\n${bad.length} of ${count} checks failed` : `All ${count} checks passed`;

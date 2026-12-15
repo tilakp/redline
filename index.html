@@ -29,6 +29,7 @@
   button { font: 13px -apple-system, sans-serif; color: var(--dim); background: none; border: 0; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
   button:hover { color: var(--fg); background: var(--line); }
 
+  html { scroll-padding: 72px 0 88px; }  /* the line that you type on is never behind the top bar or the bottom bar */
   .wrap { display: flex; justify-content: center; padding: 14vh 2rem 40vh; }
   #page { width: min(37.8em, 100%); position: relative; }
   #editor, #review { outline: none; white-space: pre-wrap; word-wrap: break-word; caret-color: var(--accent); min-height: 50vh; }
@@ -736,9 +737,11 @@ function indent(out) {  // Tab and ⇧Tab move list items one level in or out
 function toggleMark(m) {  // ** or _ around the selection, or around the word at the caret. The same key removes it
   const x = mode === 'write' && selLines(); if (!x) return;
   const { t } = x, n = m.length, caret = x.a === x.b, word = /[\p{L}\p{N}'’-]/u; let { a, b } = x;
+  const start = ([s, l]) => s + l.match(/^\s*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX]\]\s+)?)*/)[0].length, first = start(x.lines[0]);
+  if (caret && a < first) { mapSel(first, first); return toggleMark(m); }  // not before the mark of a heading or a list item
   if (caret) { while (word.test(t[a - 1] || '')) a--; while (word.test(t[b] || '')) b++; }
   const parts = x.lines.map(([s, l]) => {  // each line has its own marks: [start, end, the marks that are there]
-    let i = Math.max(a, s + l.match(/^\s*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX]\]\s+)?)*/)[0].length), j = Math.min(b, s + l.length);
+    let i = Math.max(a, start([s, l])), j = Math.min(b, s + l.length);
     while (i < j && /\s/.test(t[i])) i++; while (j > i && /\s/.test(t[j - 1])) j--;
     const p = i + t.slice(i, j).match(/^[*_]*/)[0].length, q = Math.max(p, j - t.slice(i, j).match(/[*_]*$/)[0].length);
     const L = t.slice(Math.max(p - 6, 0), p).match(/[*_]*$/)[0], R = t.slice(q, q + 6).match(/^[*_]*/)[0];
@@ -1193,6 +1196,7 @@ $('#done').onclick = () => finishReview(null);
 
 /* ---------- chrome: status, words, prefs, files ---------- */
 function status(s, loud) { const e = $('#status'); e.textContent = s ? '· ' + s : ''; e.title = s; e.classList.toggle('loud', !!loud); }  // loud: something failed
+addEventListener('unhandledrejection', e => status(e.reason?.message || String(e.reason), true));  // no command fails without a message
 const countWords = s => (s.match(/\S+/g) || []).length;
 const rawOf = range => { const div = document.createElement('div'); div.append(range.cloneContents()); return serialize(div); }, textOf = range => plain(rawOf(range));
 const measure = text => ({ n: countWords(text), q: (text.match(/\?+(?=["'”’)\]*_]*(?:\s|$))/g) || []).length });  // words and questions
@@ -1889,7 +1893,8 @@ async function chooseDraftsFolder() {
   if (dir) { prefs.draftsDir = dir; localStorage.setItem('prefs', JSON.stringify(prefs)); }
   return dir;
 }
-const draftsDir = async () => prefs.draftsDir || chooseDraftsFolder();
+// asks for the folder the first time, and also if you moved it
+const draftsDir = async () => prefs.draftsDir && await call('exists', { path: prefs.draftsDir }) ? prefs.draftsDir : chooseDraftsFolder();
 async function openNew(name, text) {  // makes a file in the drafts folder and opens it. An empty file with that name is used again
   const dir = await draftsDir(); if (!dir) return false;
   await flushSave();
@@ -2117,7 +2122,7 @@ async function learnRules() {  // runs in the background when you have decided o
 }
 const dropRule = rule => { learn.rules = learn.rules.filter(r => r !== rule); saveLearn(); renderChat(); };
 async function addRule(rule) {
-  if (!prefs.draftsDir && !await chooseDraftsFolder()) return;
+  if (!await draftsDir()) return;
   const path = sheetPath(), open = handle.path === path;
   if (open && mode !== 'write') return status('Finish the review first.');
   try {
@@ -2134,7 +2139,7 @@ async function addRule(rule) {
 async function openSheet() {
   if (asking || aiBusy) return status('Claude is still working. Press ⌘. to stop.');
   if (mode !== 'write') return status('Finish the review first.');
-  if (!prefs.draftsDir && !await chooseDraftsFolder()) return;
+  if (!await draftsDir()) return;
   await flushSave();
   if (!await call('exists', { path: sheetPath() })) await call('write', { path: sheetPath(), text: SHEET_NEW });
   await openPath(sheetPath());
