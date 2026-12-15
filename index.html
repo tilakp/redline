@@ -111,6 +111,7 @@
   #chatList .msg.note small { margin: 0; }
   #chatList .msg.note small.link { cursor: pointer; } #chatList .msg.note small.link:hover { color: var(--fg); }
   #chatList .msg.working button { font-size: 11px; padding: 2px 6px; margin-left: 4px; }
+  #chatList .msg.rule { margin: 6px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; } #chatList .msg.rule button { margin: 0 4px 4px -8px; } #chatList .msg.rule p + button { color: var(--accent); }
   #chatSel { display: flex; gap: 4px; align-items: center; margin-top: 8px; color: var(--dim); font-size: 11px; }
   #chatSel span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
   #chatSel button { font-size: 11px; padding: 0 4px; }
@@ -227,7 +228,7 @@
 <button id="selbtn" hidden>✱ Comment</button>
 <aside id="panel" hidden>
   <div class="tabs" hidden><button id="tabComments">Comments</button><button id="tabClaude">Claude</button>
-    <span class="grow"></span><button id="chatNew" title="Start a new chat. Claude forgets this one.">New chat</button></div>
+    <span class="grow"></span><button id="chatNew" title="Start a new chat. Claude forgets this one, but not the changes that you rejected.">New chat</button></div>
   <div id="panelList"></div>
   <div id="chat" hidden>
     <div id="chatList"></div>
@@ -508,7 +509,7 @@ async function fileRecord(h) {
   try { await kv('file:' + r.id, r); await kv('files', [...ids, r.id]); } catch {} // only real handles can be stored
   return r;
 }
-async function setBaseline(text) { baseline = text; rec.baseline = text; await kv('file:' + rec.id, rec).catch(() => {}); }
+async function setBaseline(text, r = rec) { if (r === rec) baseline = text; r.baseline = text; await kv('file:' + r.id, r).catch(() => {}); }
 
 // Opens run one after another: the app can restore the last file and open one from Finder at the same time.
 let opening = Promise.resolve();
@@ -531,6 +532,7 @@ async function openHandleNow(h, freshBaseline) {
   show(text);
   checkBackup(text);
   pollTimer = setInterval(poll, 1000);
+  learnRules();
 }
 
 /* ---------- backup of unsaved text in browser storage ---------- */
@@ -760,12 +762,13 @@ function decide(list, accept) {
   noteDecision(groups.filter(g => whyOf(...tcText(g)) !== undefined).map(g => {
     const [a, b] = g[0].nodeName === 'DEL' ? g : [...g].reverse();
     return inWords(a.previousSibling?.textContent, ...tcText(g), (b || a).nextSibling?.textContent);
-  }), accept);
+  }), accept, groups.length > 1);
   pushUndo(); lastUndo = 0;
   for (const e of list) { if (!e.isConnected) continue; if ((e.nodeName === 'INS') === accept) e.replaceWith(...e.childNodes); else e.remove(); }
   editor.normalize();
   $('#tcpop').hidden = true;
   changed(); updateTcBar(); updateWords(serialize()); refreshMarks();
+  if ($('#tcbar').hidden) learnRules();
 }
 function updateTcBar() {
   // old and new text side by side count as one change
@@ -1020,8 +1023,9 @@ async function finishReview(force) {
     const result = joinDoc(segs.map(s => s.eq ?? ((force || s.d) === 'r' ? s.del : s.ins)).join(''), resolvedLog);
     if (result !== lastKnown) await writeFile(result);
     await setBaseline(result);
-    noteDecision(segs.flatMap((s, i) => s.eq === undefined && (force || s.d) === 'r' ? [inWords(segs[i - 1]?.eq, s.del, s.ins, segs[i + 1]?.eq)] : []), false);
+    noteDecision(segs.flatMap((s, i) => s.eq === undefined && (force || s.d) === 'r' ? [inWords(segs[i - 1]?.eq, s.del, s.ins, segs[i + 1]?.eq)] : []), false, force === 'r' && segs.filter(s => s.eq === undefined).length > 1);
     enterWrite(result);
+    learnRules();
   } catch (e) { status('Save failed: ' + e.message); }
   busy = false;
 }
@@ -1546,6 +1550,15 @@ function renderChat() {
     else { const n = el('small', m.link ? 'link' : '', m.text); if (m.link) { n.title = 'Show'; n.onclick = () => chatLink(m.link); } d.append(n); }
     return d;
   });
+  if (learn.rules.length) {
+    const d = el('div', 'msg rule'); d.append(el('small', '', `New rule${learn.rules.length === 1 ? '' : 's'} for all drafts?`)); list.push(d);
+    for (const rule of learn.rules) {
+      const add = el('button', '', 'Add'), skip = el('button', '', 'Skip');
+      add.onclick = () => addRule(rule); skip.onclick = () => dropRule(rule);
+      d.append(el('p', '', rule), add, skip);
+    }
+  }
+  $('#askBtn').textContent = asking ? 'Stop Claude' : 'Ask Claude' + (learn.rules.length ? ` (${learn.rules.length})` : '');
   if (asking) {
     const d = el('div', 'msg working'), s = el('small', '', 'Claude is working…'), b = el('button', '', 'Stop');
     b.onclick = stopClaude; s.append(b); d.append(s); list.push(d);
@@ -1615,18 +1628,75 @@ const inWords = (before = '', del, ins, after = '') => {
   const a = before.slice(-60).match(/(?:\S+\s+){0,4}\S*$/)[0], b = after.slice(0, 60).match(/^\S*(?:\s+\S+){0,4}/)[0];
   return { was: a + del + b, now: a + ins + b };
 };
+const rejected = () => chat.msgs.flatMap(m => m.all ? [] : m.no || []);  // the changes that you rejected one at a time in this file
 const asEdits = list => list.map(x => `- you changed "${short(x.was, 200)}" to "${short(x.now, 200)}"`).join('\n');
-// what you rejected goes to Claude with the next request, so that it does not make the same edits again
-function noteDecision(list, accept) {
+// what you rejected goes to Claude with the next request, so that it does not make the same edits again.
+// Reject all (all = true) says that the edit was not good. It says little about each change: some can be right, such as a typo
+function noteDecision(list, accept, all = false) {
   if (!native || !handle?.path || !list.length) return;
-  let m = chat.msgs.at(-1); if (!m?.no || m.sent) m = null;
-  if (accept) { if (!m) return; m.no = m.no.filter(x => !list.some(y => y.was === x.was && y.now === x.now)); }  // rejected, undone, then accepted
-  else { m ||= chatNote(''); m.no = [...(m.no || []), ...list]; }
-  const n = m.no.length;
-  if (!n) chat.msgs.pop();
-  m.text = `You rejected ${n} change${n === 1 ? '' : 's'}.`;
-  m.ctx = `The user rejected these changes. Keep the user's wording:\n${asEdits(m.no.slice(0, 30))}`;
+  const rest = a => a.filter(x => !list.some(y => y.was === x.was && y.now === x.now));
+  if (accept || !all) { learn.no = accept ? rest(learn.no) : [...learn.no, ...list]; saveLearn(); }
+  let m = chat.msgs.at(-1); if (!m?.no || m.sent || !accept && !!m.all !== all) m = null;
+  if (accept) { if (m) noteRejected(m, rest(m.no)); }  // rejected, undone, then accepted
+  else { m ||= chatNote(''); m.all = all; noteRejected(m, [...(m.no || []), ...list]); }
+}
+function noteRejected(m, no) {
+  const what = `${no.length} change${no.length === 1 ? '' : 's'}`;
+  m.no = no; if (!no.length) chat.msgs.pop();
+  m.text = m.all ? `Reject all: ${what}.` : `You rejected ${what}.`;
+  m.ctx = m.all ? `The user rejected your last edit as a whole (${what}).` : `The user rejected these changes. Keep the user's wording:\n${asEdits(no.slice(-30))}`;
   saveChat(); renderChat();
+}
+/* Style sheet: your rules for all drafts, in one file in the drafts folder. It goes with every request.
+   Claude suggests rules from the changes that you reject one at a time; you add or skip each rule in the Claude tab. */
+const RULES_SYSTEM = `You keep the style sheet of one writer, as a professional copy editor does. The user gives you the current sheet and changes of yours that the writer rejected: the writer kept the old words. Reply with only a JSON array of new rules, for example ["Keep \\"touch base\\"; do not replace it.", "Write dates as \\"14 March\\", not \\"March 14\\"."]. Each rule is one short sentence that tells an editor what to do or what to leave alone. Make a rule only if the change is about style, such as a greeting, a date form, punctuation or a favorite phrase. Make no rule from a change about facts, or from one that fits only that text. Name the exact words in quotes. Never make a rule against a whole kind of edit, such as making text shorter, plainer or more formal: other texts still need those edits. Put changes of the same kind in one rule. Do not repeat the sheet. If there is no clear rule, reply [].`;
+const SHEET_NEW = '# Style sheet\n\nClaude follows these rules in every draft. Write one rule on each line.\n';
+const sheetPath = () => prefs.draftsDir + '/style-sheet.md';
+let learn = JSON.parse(localStorage.getItem('learn') || '{"no":[],"rules":[]}'), learning = false;  // rejected changes to learn from, and rules that wait for you
+const saveLearn = () => localStorage.setItem('learn', JSON.stringify(learn));
+const sheetText = async () => prefs.draftsDir ? plain(splitDoc(await call('read', { path: sheetPath() }).catch(() => '')).body).trim() : '';
+async function sheetRules() {  // the end of the system prompt
+  const s = await sheetText();
+  return s && `\n\nThe user's style sheet for all drafts. Follow it in every edit, unless the user asks for something else:\n${s}`;
+}
+async function learnRules() {  // runs in the background when you have decided on the last change
+  if (!native || learning || !learn.no.length) return;
+  learning = true;
+  const no = learn.no;
+  try {
+    const sheet = [await sheetText(), ...learn.rules.map(r => '- ' + r)].filter(Boolean).join('\n');
+    const rules = parseList(await call('ai', { provider: 'claude', model: prefs.claudeModel || 'sonnet', dir: fileDir(), system: RULES_SYSTEM,
+      prompt: `Current sheet:\n${sheet || '(empty)'}\n\nChanges that the writer rejected:\n${asEdits(no.slice(-30))}` }))?.filter(r => typeof r === 'string');
+    if (rules) {
+      learn.no = learn.no.filter(x => !no.includes(x)); learn.rules.push(...rules); saveLearn(); renderChat();
+      if (rules.length) status(`Claude suggests ${rules.length === 1 ? 'a rule' : rules.length + ' rules'} for all drafts. See the Claude tab (⌘K).`);
+    }
+  } catch {}  // Claude is not available: the changes wait for the next time
+  learning = false;
+}
+const dropRule = rule => { learn.rules = learn.rules.filter(r => r !== rule); saveLearn(); renderChat(); };
+async function addRule(rule) {
+  if (!prefs.draftsDir && !await chooseDraftsFolder()) return;
+  const path = sheetPath(), open = handle.path === path;
+  if (open && mode !== 'write') return status('Finish the review first.');
+  try {
+    if (open) await flushSave();
+    const raw = await call('exists', { path }) ? await call('read', { path }) : SHEET_NEW, { body, log } = splitDoc(raw), old = body.trimEnd();
+    const text = joinDoc(old + (/(^|\n)- [^\n]*$/.test(old) ? '\n' : '\n\n') + `- ${rule}\n`, log);
+    const r = open ? rec : await fileRecord(nativeHandle(path));
+    if (r.baseline === raw) await setBaseline(text, r);  // no review of this rule: you approved it already
+    await call('write', { path, text });
+    if (open) await poll();
+    dropRule(rule); status('Added to your style sheet (Review menu).');
+  } catch (e) { status('Style sheet: ' + e.message); }
+}
+async function openSheet() {
+  if (asking || aiBusy) return status('Claude is still working. Press ⌘. to stop.');
+  if (mode !== 'write') return status('Finish the review first.');
+  if (!prefs.draftsDir && !await chooseDraftsFolder()) return;
+  await flushSave();
+  if (!await call('exists', { path: sheetPath() })) await call('write', { path: sheetPath(), text: SHEET_NEW });
+  await openPath(sheetPath());
 }
 function noteAiRun(kind, provider, fallbackFrom, before, after, edits) {
   const segs = diffSegments(before, after), ch = segs.filter(s => s.eq === undefined);
@@ -1651,16 +1721,16 @@ async function askClaude(instruction) {
   notes.forEach(m => m.sent = true);
   chatAdd({ who: 'you', text: instruction, sel: picked ? short(picked, 120) : '' });
   askSel = ''; $('#chatInput').value = '';
-  asking = true; stopping = false; document.body.classList.add('asking'); $('#askBtn').textContent = 'Stop Claude';
+  asking = true; stopping = false; document.body.classList.add('asking');
   editor.contentEditable = 'false'; renderChat();
   status('Claude is working… (⌘. to stop)');
   try {
     await flushSave();
     await git('add', '--', name).then(() => git('commit', '-qm', `you: ${name} before edit`, '--', name)).catch(() => {});
-    const parse = s => { try { return JSON.parse(s); } catch { return null; } };
+    const parse = s => { try { return JSON.parse(s); } catch { return null; } }, sheet = await sheetRules();
     const run = async () => {
       let res;
-      try { res = parse(await call('claude', { dir: fileDir(), prompt, resume: chat.session, system: `${ASK_RULES}\nToday is ${new Date().toLocaleDateString('sv')}.` })); }
+      try { res = parse(await call('claude', { dir: fileDir(), prompt, resume: chat.session, system: `${ASK_RULES}\nToday is ${new Date().toLocaleDateString('sv')}.${sheet}` })); }
       catch (e) { res = parse(e.message); if (!res) throw e; }
       if (!res) throw new Error('no reply');
       if (res.is_error) throw new Error(res.result || res.subtype || 'failed');
@@ -1686,7 +1756,7 @@ async function askClaude(instruction) {
     const msg = stopping || e.message === 'terminated' ? 'Stopped.' : 'Claude: ' + short(e.message, 200);
     chatNote(msg); status(msg);
   }
-  asking = false; document.body.classList.remove('asking'); $('#askBtn').textContent = 'Ask Claude';
+  asking = false; document.body.classList.remove('asking');
   if (!document.body.classList.contains('preview-final')) editor.contentEditable = 'plaintext-only';
   renderChat();
 }
@@ -1715,7 +1785,10 @@ document.addEventListener('selectionchange', () => {
 $('#chatSel button').onclick = () => { askSel = ''; renderChat(); $('#chatInput').focus(); };
 $('#chatNew').onclick = () => {
   if (asking) return status('Claude is still working. Press ⌘. to stop.');
-  chat = { session: '', msgs: [] }; saveChat(); renderChat(); $('#chatInput').focus();
+  const no = rejected();
+  chat = { session: '', msgs: [], why: chat.why }; saveChat(); renderChat();
+  if (no.length) noteRejected(chatNote(''), no);  // the new chat still knows what you rejected in this file
+  $('#chatInput').focus();
 };
 $('#tabComments').onclick = () => showPanel(true);
 $('#tabClaude').onclick = () => openAsk();
@@ -1778,15 +1851,15 @@ async function aiSuggest(kind, fallbackFrom) {
   if (provider === 'ollama' && !prefs.ollamaModel) prefs.ollamaModel = (await call('ollamaModels').catch(() => []))[0];
   const chunks = aiChunks(text, provider === 'apple' ? 1500 : 12000);
   aiBusy = true; aiStopped = false; editor.contentEditable = 'false';
-  let out = ''; const edits = [];
+  let out = ''; const edits = [], sheet = await sheetRules();
   try {
     for (let i = 0; i < chunks.length; i++) {
       const c = chunks[i];
       if (!c.trim()) { out += c; continue; }
       status(`${t.label} with ${name}…${chunks.length > 1 ? ` (${i + 1} of ${chunks.length})` : ''} ⌘. stops`);
-      const claude = provider === 'claude', no = claude ? chat.msgs.flatMap(m => m.no || []).filter(x => c.includes(x.was)) : [];
+      const claude = provider === 'claude', no = claude ? rejected().filter(x => c.includes(x.was)) : [];
       const task = t.task + (no.length ? `\nThe user rejected these changes before. Do not make them again:\n${asEdits(no)}` : '');
-      const reply = await call('ai', { provider, model: claude ? prefs.claudeModel || 'sonnet' : prefs.ollamaModel || '', dir: fileDir(), system: claude ? AI_EDITS : AI_SYSTEM, prompt: `${task}\n\nText:\n${c.trim()}` });
+      const reply = await call('ai', { provider, model: claude ? prefs.claudeModel || 'sonnet' : prefs.ollamaModel || '', dir: fileDir(), system: (claude ? AI_EDITS : AI_SYSTEM) + sheet, prompt: `${task}\n\nText:\n${c.trim()}` });
       if (aiStopped) break;
       const list = claude && parseList(reply);
       if (claude && !list) throw new Error('the reply was not readable');

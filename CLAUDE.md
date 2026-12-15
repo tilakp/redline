@@ -20,6 +20,11 @@ Run git in the drafts folder (`git -C <drafts folder> ...`), not in this repo.
 The user's accept/reject result is written to the file. The next step-1 commit (or the 5-minute auto-commit) records it.
 To undo a round: `git log --oneline -- <file>`, then `git checkout <commit> -- <file>`.
 
+## Style sheet
+
+`style-sheet.md` in the drafts folder has the user's rules for all drafts. If it is there, read it before you edit a draft, and follow it in every edit
+unless the user asks for something else. Add a rule only if the user asks: one line, `- <rule>`, at the end of the list.
+
 ## Comments (CriticMarkup)
 
 - `{==text==}{>>comment<<}` is a comment on `text`. `{>>comment<<}` alone is a comment at that point.

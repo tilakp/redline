@@ -75,7 +75,7 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
                 panel.canChooseDirectories = true
                 panel.canChooseFiles = false
                 panel.canCreateDirectories = true
-                panel.message = "Choose the folder for new drafts"
+                panel.message = "Choose your drafts folder. New drafts and your style sheet go there."
                 run(panel) { replyHandler($0, nil) }
             case "git":
                 runProcess("/usr/bin/git", body["args"] as? [String] ?? [], in: body["dir"] as? String ?? "", reply: replyHandler)
@@ -344,6 +344,7 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
     @objc func stopClaude() { js("stopClaude()") }
     @objc func proofread() { js("await aiSuggest('proofread')") }
     @objc func tighten() { js("await aiSuggest('tighten')") }
+    @objc func styleSheet() { js("await openSheet()") }
     @objc func settings() { js("openSettings()") }
     @objc func syntax() { js("toggleSyntax()") }
     @objc func openRecent(_ sender: NSMenuItem) { if let url = sender.representedObject as? URL { open(url.path) } }
@@ -443,6 +444,7 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             item("Proofread", #selector(proofread), "p", [.command, .option]),
             item("Tighten", #selector(tighten), "t", [.command, .option]),
             item("Stop", #selector(stopClaude), "."),
+            item("Open Style Sheet", #selector(styleSheet), ""),
             .separator(),
             item("Track Changes", #selector(toggleTrack), "e", [.command, .shift]),
             .separator(),
