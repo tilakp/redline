@@ -12,7 +12,8 @@
     --del: #c0392b; --del-bg: #fbe3e0; --note-bg: #ffffff;
     --pos-noun: #b8483c; --pos-verb: #2f6fc4; --pos-adj: #9a6b2f; --pos-adv: #8450b8; --pos-conj: #2e8a55;
     --font: "iA Writer Duo S", "iA Writer Duo V", "iA Writer Duo", ui-monospace, "SF Mono", Menlo, monospace;
-    --size: 18px;
+    --size: 18px; --side: clamp(13px, calc(var(--size) * .78), 20px);  /* the text, and the text in the side bar */
+    --panel: 380px; --ask: 64px;  /* the side bar and the request box: you can drag their edges */
   }
   [data-theme="dark"] {
     --bg: #1b1b1b; --fg: #d6d6d2; --dim: #6c6c68; --line: #2e2e2c;
@@ -24,6 +25,7 @@
 
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--bg); color: var(--fg); }
+  body { --panel-width: clamp(260px, var(--panel), max(260px, 100vw - 380px)); }
   body { font: var(--size)/1.7 var(--font); -webkit-font-smoothing: antialiased; }
   ::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
   button { font: 13px -apple-system, sans-serif; color: var(--dim); background: none; border: 0; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
@@ -50,9 +52,9 @@
             border: 1px solid var(--line); border-radius: 6px; padding: 1px; font-family: -apple-system, sans-serif; line-height: 1; }
   .chg:hover .x, .chg.navcur .x:has(.why) { display: block; }
   .chg .x button { font-size: 12px; padding: 4px 8px; }
-  .why { padding: 5px 8px 3px; color: var(--fg); font: 12px/1.35 -apple-system, sans-serif; white-space: normal; } .why:empty { display: none; }
+  .why { padding: 5px 8px 3px; color: var(--fg); font: 13px/1.45 var(--font); white-space: normal; } .why:empty { display: none; }
   .hl { background: var(--hl); }
-  .cpill { font: 12px -apple-system, sans-serif; background: var(--line); border-radius: 10px; padding: 1px 8px; margin: 0 2px; white-space: normal; }
+  .cpill { font-size: .78em; background: var(--line); border-radius: 10px; padding: 1px 8px; margin: 0 2px; white-space: normal; }
 
   .topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 10; display: flex; gap: 8px; align-items: center; justify-content: center;
                padding: 10px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px);
@@ -66,60 +68,69 @@
   #bar .grow { flex: 1; }
   #bar > * { white-space: nowrap; opacity: .35; transition: opacity .2s; }
   #bar:hover > *, #status.loud { opacity: 1; } #status.loud { color: var(--del); }
-  #bar > button { flex-shrink: 0; } #bar > #words { flex-shrink: 1; min-width: 80px; overflow: hidden; text-overflow: ellipsis; }
+  #bar > button { flex-shrink: 0; } #newBtn { margin: 0 14px 0 -8px; } #bar > #words { flex-shrink: 1; min-width: 80px; overflow: hidden; text-overflow: ellipsis; }
   #bar #fname, #bar #status { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #bar #fname { flex-shrink: 0; max-width: 220px; }
+  #status.over { position: absolute; inset: auto 0 100%; margin: 0; padding: 2px 18px 4px; background: var(--bg); white-space: normal; opacity: 1; transition: none; pointer-events: none; }  /* a message that has no room in the bar */
+  body.panel-open #status.over { right: var(--panel-width); }
+  @media (max-width: 950px) { #bar > button { padding: 4px; } #bar #fname { max-width: 120px; } #newBtn { margin: 0 8px 0 -4px; } }  /* a small window */
+  @media (max-width: 830px) { #focusBtn, #styleBtn, #styleEdit { display: none; } }  /* half of a small screen. These have a shortcut and a menu item */
   body.native #fullBtn, body.native #compareBtn, body.native #exportBtn, body.native #openBtn { display: none; }  /* in the app menus */
-  body.panel-open .topbar { right: 340px; }
+  body.panel-open .topbar { right: var(--panel-width); }
   #status { margin-left: 8px; }
 
   #empty { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center;
            font: 15px -apple-system, sans-serif; color: var(--dim); }
   #empty div { display: flex; gap: 8px; }
-  #empty button { font-size: 14px; border: 1px solid var(--line); padding: 8px 14px; }
+  #empty button { font-size: 14px; border: 1px solid var(--line); padding: 8px 14px; } #empty .primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 
-  #pop { position: absolute; z-index: 20; width: 280px; background: var(--note-bg); border: 1px solid var(--accent); border-radius: 6px; padding: 8px; }
-  #pop textarea { width: 100%; height: 70px; resize: none; border: 0; outline: none; background: none; color: var(--fg); font: 13px/1.45 -apple-system, sans-serif; }
-  #pop small { color: var(--dim); font: 11px -apple-system, sans-serif; }
+  /* your words and Claude's words have the font of the text. The words of the app have the small font of the bars */
+  #pop { position: absolute; z-index: 20; background: var(--note-bg); border: 1px solid var(--accent); border-radius: 6px; padding: 8px 10px; }
+  #pop textarea { display: block; width: 320px; min-width: 200px; max-width: 70vw; min-height: 70px; max-height: 50vh; field-sizing: content; resize: both;
+                  padding: 0; border: 0; outline: none; background: none; color: var(--fg); font: var(--side)/1.6 var(--font); }
+  #pop small { display: block; margin-top: 6px; color: var(--dim); font: 12px/1.5 -apple-system, sans-serif; }
   #selbtn { position: absolute; z-index: 20; background: var(--note-bg); border: 1px solid var(--line); color: var(--fg); box-shadow: 0 2px 8px rgba(0,0,0,.12); }
 
-  #panel { position: fixed; top: 0; right: 0; bottom: 44px; width: 340px; z-index: 15; overflow-y: auto; padding: 20px 18px 60px;
-           background: var(--note-bg); border-left: 1px solid var(--line); font: 13px/1.45 -apple-system, sans-serif; }
-  body.panel-open .wrap { padding-right: calc(340px + 2rem); }
-  #panel h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 18px 0 6px; }
-  #panel h3:first-child { margin-top: 0; }
-  #panel .item { padding: 8px 0; border-bottom: 1px solid var(--line); }
-  #panel .item.open { border-left: 2px solid transparent; padding-left: 10px; margin-left: -12px; }
+  #panel { position: fixed; top: 0; right: 0; bottom: 44px; width: var(--panel-width); z-index: 15; overflow-y: auto; padding: 20px 18px 60px;
+           background: var(--bg); border-left: 1px solid var(--line); font: var(--side)/1.6 var(--font); overflow-wrap: anywhere; }
+  body.panel-open .wrap { padding-right: calc(var(--panel-width) + 2rem); }
+  #panel h3, #panel small { font: 13px/1.5 -apple-system, sans-serif; color: var(--dim); } #panel small { display: block; font-size: 12px; }
+  #panel h3 { display: flex; justify-content: space-between; align-items: center; margin: 22px 0 0; }
+  #panel h3 button, #panel .acts button { font-size: 12px; padding: 2px 8px; } #panel h3 button { margin-right: -8px; }
+  #panel .item { margin: 0 -18px; padding: 14px 18px 12px 16px; border-bottom: 1px solid var(--line); border-left: 2px solid transparent; }
   #panel .item.active { border-left-color: var(--accent); }
-  #panel .item.open q { cursor: pointer; } #panel .item.open q:hover { color: var(--fg); }
-  #panel .c { outline: none; white-space: pre-wrap; margin-top: 4px; }
-  #panel .c.claude::before, #panel p.claude::before { content: "Claude"; display: block; font-size: 11px; font-weight: 600; color: var(--accent); }
-  #panel .acts { display: flex; gap: 2px; justify-content: flex-end; margin: 2px -8px 0 0; opacity: 0; }
-  #panel .item:hover .acts, #panel .item.active .acts { opacity: 1; }
-  #panel .acts button { font-size: 11px; padding: 2px 6px; }
-  #panel q { display: block; color: var(--dim); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #panel p { margin: 4px 0 0; white-space: pre-wrap; }
-  #panel small { display: block; margin-top: 4px; color: var(--dim); font-size: 11px; }
-  #panel .tabs { display: flex; gap: 2px; align-items: center; margin: -10px -6px 12px; border-bottom: 1px solid var(--line); }
+  #panel q { display: block; width: fit-content; max-width: 100%; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #panel .item.open q { cursor: pointer; quotes: none; padding: 1px 3px; margin-left: -3px; line-height: 1.3; background: var(--hl); color: var(--fg); border-radius: 2px; }  /* the same look as in the text */
+  #panel p, #panel .c { margin: 8px 0 0; white-space: pre-wrap; }
+  #panel .c { margin: 6px -8px 0; padding: 2px 8px; outline: none; border-radius: 6px; cursor: text; }
+  #panel .c:focus { background: var(--note-bg); box-shadow: 0 0 0 1px var(--accent); } #panel .c:empty::before { content: "Reply"; color: var(--dim); }
+  #panel .c.claude::before, #panel p.claude::before { content: "Claude"; display: block; color: color-mix(in srgb, var(--accent) 55%, var(--fg)); }
+  #panel .acts { display: flex; gap: 2px; align-items: center; justify-content: flex-end; margin: 6px -8px 0 0; } #panel .acts small { flex: 1; }
+  #panel .acts button { opacity: .5; } #panel .item:hover .acts button, #panel .item.active .acts button { opacity: 1; }
+  #panel .tabs { display: flex; gap: 2px; align-items: center; margin: -10px -18px 0; padding: 0 10px; border-bottom: 1px solid var(--line); } #panelList > small { margin-top: 14px; }
   #panel .tabs button { border-radius: 0; padding: 6px 8px; border-bottom: 2px solid transparent; }
   #panel .tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
   #panel .tabs .grow { flex: 1; }
   #panel.claude:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 12px; }
   #chat { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-  #chatList { flex: 1; overflow-y: auto; }
-  #chatList .msg { padding: 6px 0; }
-  #chatList .msg.you p { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin-left: 24px; }
-  #chatList .msg.you q { margin-left: 24px; }
-  #chatList .msg.note small { margin: 0; }
+  #chatList { flex: 1; min-height: 60px; overflow-y: auto; display: flex; flex-direction: column-reverse; }  /* it stays at its end when the box below it gets larger */
+  #chatList > div { margin-bottom: auto; }
+  #chatList .msg { padding: 8px 0; } #chatList .msg > :first-child { margin-top: 0; }
+  #chatList .msg.you p { background: var(--note-bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; } #chatList .msg.you q { margin-bottom: 6px; }
+  #chatList .msg.claude small { margin-top: 4px; }
   #chatList .msg.note small.link { cursor: pointer; } #chatList .msg.note small.link:hover { color: var(--fg); }
-  #chatList .msg.working button { font-size: 11px; padding: 2px 6px; margin-left: 4px; }
-  #chatList .msg.rule { margin: 6px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; } #chatList .msg.rule button { margin: 0 4px 4px -8px; } #chatList .msg.rule p + button { color: var(--accent); }
-  #chatSel { display: flex; gap: 4px; align-items: center; margin-top: 8px; color: var(--dim); font-size: 11px; }
-  #chatSel span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
-  #chatSel button { font-size: 11px; padding: 0 4px; }
-  #chatInput { margin-top: 6px; height: 64px; resize: none; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
-               padding: 6px 8px; font: 13px/1.4 -apple-system, sans-serif; outline: none; }
-  #chatInput:focus { border-color: var(--accent); }
+  #chatList .msg.working button { font-size: 12px; padding: 2px 6px; margin-left: 4px; }
+  #chatList .msg.rule { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; } #chatList .msg.rule button { margin: 2px 4px 0 -8px; } #chatList .msg.rule p + button { color: var(--accent); }
+  #chatSel { display: flex; gap: 4px; align-items: center; margin-bottom: 6px; color: var(--dim); font: 12px -apple-system, sans-serif; }
+  #chatSel span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #chatSel button { font-size: 12px; padding: 0 4px; }
+  #chatInput { flex: none; min-height: min(var(--ask), 50vh); max-height: 50vh; field-sizing: content; resize: none; background: var(--note-bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
+               padding: 7px 10px; font: var(--side)/1.6 var(--font); outline: none; }
+  #chatInput:focus { border-color: var(--accent); } #chatInput + small { margin-top: 6px; }
+  .grip { position: fixed; top: 0; bottom: 44px; right: calc(var(--panel-width) - 5px); width: 9px; z-index: 16; cursor: col-resize; }
+  .grip::after { content: ""; position: absolute; inset: 0 4px; } .grip:hover::after, .grip.on::after { background: var(--accent); }
+  #askGrip { position: relative; inset: auto; flex: none; width: auto; height: 17px; margin: 0 -18px; cursor: row-resize; } #askGrip::after { inset: 8px 0; background: var(--line); } #askGrip:hover::after, #askGrip.on::after { background: var(--accent); }
+  body:not(.panel-open) #panelGrip { display: none; }
   #banner, #missing { position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 25; display: flex; gap: 6px; align-items: center;
             padding: 8px 10px 8px 14px; background: var(--note-bg); border: 1px solid var(--del); border-radius: 8px;
             font: 13px -apple-system, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,.15); }
@@ -140,8 +151,8 @@
   #styleGroups { display: flex; flex-wrap: wrap; gap: 4px 14px; } #styleGroups label { white-space: nowrap; }
   #settings label { display: flex; gap: 8px; align-items: center; padding: 3px 0; } #settings label small { color: var(--dim); }
   #settings select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; font: 13px -apple-system, sans-serif; }
-  ::highlight(md) { color: var(--dim); }
-  ::highlight(head) { color: color-mix(in srgb, var(--accent) 55%, var(--fg)); }
+  ::highlight(md), ::highlight(chatmd) { color: var(--dim); }
+  ::highlight(head), ::highlight(chathead) { color: color-mix(in srgb, var(--accent) 55%, var(--fg)); }
   ::highlight(dim) { color: color-mix(in srgb, var(--fg) 25%, var(--bg)); }
   ::highlight(style) { text-decoration: line-through; text-decoration-color: var(--dim); }
   ::highlight(long) { background-color: color-mix(in srgb, var(--fg) 8%, transparent); }
@@ -212,15 +223,16 @@
 <div id="empty">
   <img src='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="%231b1b1b"/><g fill="%23e8e6df"><rect x="104" y="148" width="304" height="34" rx="17"/><rect x="276" y="239" width="132" height="34" rx="17"/><rect x="104" y="330" width="196" height="34" rx="17"/></g><rect x="104" y="239" width="148" height="34" rx="17" fill="%23e8e6df" opacity=".38"/><line x1="86" y1="256" x2="270" y2="256" stroke="%23ff4d3d" stroke-width="14" stroke-linecap="round"/><rect x="320" y="316" width="14" height="62" rx="7" fill="%231ba0f2"/></svg>' width="72" height="72" alt="">
   <strong style="color:var(--fg);font-size:20px;font-weight:600">Redline</strong>
-  <span id="emptymsg">Open a Markdown file to start writing.</span>
+  <span id="emptymsg">Start with an empty page, or open a Markdown file.</span>
   <div>
     <button id="reopenBtn" hidden></button>
+    <button id="newBtn2" class="primary">New file…</button>
     <button id="openBtn2">Open file…</button>
-    <button id="newBtn2">New file…</button>
   </div>
 </div>
 
 <div id="bar" hidden>
+  <button id="newBtn" title="Start an empty file">＋ New</button>
   <span id="fname"></span><span id="status"></span>
   <span class="grow"></span>
   <button id="words" title="Show the time to read the text and the number of questions"></button>
@@ -247,12 +259,14 @@
 </div>
 
 <button id="selbtn" hidden>✱ Comment</button>
+<div id="panelGrip" class="grip" title="Drag to change the width. Double-click for the default width."></div>
 <aside id="panel" hidden>
   <div class="tabs" hidden><button id="tabComments">Comments</button><button id="tabClaude">Claude</button>
     <span class="grow"></span><button id="chatNew" title="Start a new chat. Claude forgets this one, but not the changes that you rejected.">New chat</button></div>
   <div id="panelList"></div>
   <div id="chat" hidden>
     <div id="chatList"></div>
+    <div id="askGrip" class="grip" title="Drag to change the height of the box. Double-click for the default height."></div>
     <div id="chatSel" hidden><span></span><button title="Do not send the selection">✕</button></div>
     <textarea id="chatInput" placeholder="Ask Claude to edit this file…"></textarea>
     <small>⏎ sends · ⇧⏎ new line · Claude remembers this chat</small>
@@ -548,6 +562,7 @@ function openHandle(h, freshBaseline) {
     .catch(e => { const s = e.message.includes(h.name) ? e.message : `Cannot open ${h.name}. ${e.message}`; status(s, true); $('#emptymsg').textContent = s; });  // the file that is open stays open
 }
 async function whenIdle() {  // the result of Claude's work goes to the file and the chat that it is for; then your last edits are saved
+  keepComment(); $('#pop').hidden = true;
   if (asking || aiBusy) status('The other file opens after this work. ⌘. stops it.');
   while (asking || aiBusy || busy) await new Promise(f => setTimeout(f, 100));
   if (handle) await flushSave();
@@ -890,17 +905,21 @@ function setCaretOffset(n) {
   }
   getSelection().collapse(editor, 0);  // an empty file
 }
-const editorState = () => ({ text: serialize(), caret: caretOffset() });
-function pushUndo() {
+const editorState = () => ({ text: serialize(), caret: editor.contains(getSelection().focusNode) ? caretOffset() : rec?.caret || 0, log: resolvedLog });
+function pushUndo(onlyLog) {  // onlyLog: the text does not change, so the undo steps of the web view stay
   const now = Date.now();
   if (!tracking() && edits !== ownEdit) undoStack = [];  // you typed after the last of these changes: one step back must not remove that text
-  if (now - lastUndo > 800 || !undoStack.length) { undoStack.push(editorState()); if (undoStack.length > 300) undoStack.shift(); clearUndo(); }
+  if (now - lastUndo > 800 || !undoStack.length) { undoStack.push(editorState()); if (undoStack.length > 300) undoStack.shift(); if (!onlyLog) clearUndo(); }
   lastUndo = now; redoStack = []; ownEdit = edits + 1;
 }
 const clearUndo = () => native && call('clearUndo');  // the steps of the web view no longer fit: they could put old text, or text of the last file, in this text
 const inField = () => document.activeElement.matches('input, textarea, .c');  // the chat, a comment, find: these have the normal undo
 const ownUndo = stack => mode === 'write' && !inField() && (tracking() || (edits === ownEdit && stack.length > 0));
-function restoreState(st) { renderEditor(st.text); editor.focus(); setCaretOffset(st.caret); lastUndo = 0; onEdited(); ownEdit = edits; }
+function restoreState(st) {
+  resolvedLog = st.log;
+  if (st.text !== serialize()) { renderEditor(st.text); editor.focus(); setCaretOffset(st.caret); }
+  lastUndo = 0; onEdited(); ownEdit = edits;
+}
 function undoTrack() { if (undoStack.length) { redoStack.push(editorState()); restoreState(undoStack.pop()); } }
 function redoTrack() { if (redoStack.length) { undoStack.push(editorState()); restoreState(redoStack.pop()); } }
 
@@ -1001,10 +1020,16 @@ function threadLine(text) {
   return l;
 }
 
+// a button in the side bar. The click does not take the cursor out of the text, and first saves a reply that you are writing
+function sideBtn(name, act, title = '') {
+  const b = el('button', '', name); b.title = title;
+  b.onmousedown = e => e.preventDefault();
+  b.onclick = () => { if (document.activeElement.matches('.c')) document.activeElement.blur(); act(); };
+  return b;
+}
 function renderPanel() {
-  const open = mode === 'write' ? anchors() : [];
+  const open = mode === 'write' ? anchors() : [], list = [];
   $('#panelBtn').textContent = $('#tabComments').textContent = 'Comments' + (open.length ? ` (${open.length})` : '');
-  const list = [el('h3', '', `Open · ${open.length}`)];
   for (const a of open) {
     const d = el('div', 'item open'); d.anchor = a; a.item = d;
     const q = el('q', '', a.nodeName === 'MARK' ? a.textContent : 'Comment at a point');
@@ -1012,30 +1037,35 @@ function renderPanel() {
     q.onclick = () => { a.scrollIntoView({ block: 'center', behavior: 'smooth' }); flash(a); };
     d.append(q);
     for (const c of JSON.parse(a.dataset.cs)) d.append(threadLine(c));
-    const acts = el('div', 'acts'), reply = el('button', '', 'Reply'), resolve = el('button', '', 'Resolve');
-    reply.onclick = () => { const l = threadLine(''); acts.before(l); l.focus(); };
-    resolve.onclick = () => resolveAnchor(a);
-    if (native) {
-      const ask = el('button', '', 'Ask Claude'); ask.title = 'Claude does the work for this comment only';
-      ask.onmousedown = e => e.preventDefault();  // a reply that you are writing is not lost: the click saves it first
-      ask.onclick = () => { document.activeElement.blur(); if (a.isConnected) askComment(a); };
-      acts.append(ask);
-    }
-    acts.append(reply, resolve); d.append(acts);
+    const acts = el('div', 'acts'), live = act => () => a.isConnected && act();  // an empty reply can remove the comment
+    if (native) acts.append(sideBtn('Ask Claude', live(() => askComment(a)), 'Claude does the work for this comment only'));
+    acts.append(sideBtn('Reply', live(() => { const l = threadLine(''); a.item.querySelector('.acts').before(l); l.focus(); })), sideBtn('Resolve', live(() => resolveAnchor(a))));
+    d.append(acts);
     d.addEventListener('mouseenter', () => activate(a, true));
     d.addEventListener('mouseleave', () => activate(a, false));
     list.push(d);
   }
   if (!open.length) list.push(el('small', '', 'Select text and click ✱ Comment.'));
-  list.push(el('h3', '', `Resolved · ${resolvedLog.length}`));
+  if (resolvedLog.length) {
+    const h = el('h3', '', `Resolved · ${resolvedLog.length}`); list.push(h);
+    if (mode === 'write' && resolvedLog.length > 1) h.append(sideBtn('Delete all', () => deleteResolved(resolvedLog)));
+  }
   for (const e of [...resolvedLog].reverse()) {
-    const d = el('div', 'item'); d.dataset.log = JSON.stringify(e);
+    const d = el('div', 'item'), acts = el('div', 'acts'); d.dataset.log = JSON.stringify(e);
     if (e.quote) d.append(el('q', '', e.quote));
     for (const c of e.thread || []) d.append(el('p', /^claude:/i.test(c) ? 'claude' : '', c.replace(/^claude:\s*/i, '')));
-    d.append(el('small', '', `Resolved by ${e.by || '?'}${e.date ? ' · ' + e.date : ''}`));
-    list.push(d);
+    acts.append(el('small', '', `Resolved by ${e.by || '?'}${e.date ? ' · ' + e.date : ''}`));
+    if (mode === 'write') acts.append(sideBtn('Delete', () => deleteResolved([e])));
+    d.append(acts); list.push(d);
   }
   $('#panelList').replaceChildren(...list);
+}
+function deleteResolved(list) {
+  if (asking || aiBusy) return status('Claude is still working. Press ⌘. to stop.');
+  const one = list.length === 1, what = one ? 'Comment' : `${list.length} comments`;
+  pushUndo(true); lastUndo = 0;
+  resolvedLog = resolvedLog.filter(e => !list.includes(e)); changed();
+  status(`${what} deleted. ⌘Z brings ${one ? 'it' : 'them'} back.`);
 }
 
 function activate(a, on) { a.classList.toggle('active', on); a.item?.classList.toggle('active', on); }
@@ -1054,10 +1084,11 @@ editor.addEventListener('click', e => {
 });
 
 function resolveAnchor(a, record = true) {
-  if (record) resolvedLog.push({
+  pushUndo(); lastUndo = 0;
+  if (record) resolvedLog = [...resolvedLog, {
     quote: a.nodeName === 'MARK' ? a.textContent : '', thread: JSON.parse(a.dataset.cs),
     by: 'you', date: new Date().toLocaleDateString('sv'), // sv locale gives YYYY-MM-DD in local time
-  });
+  }];
   if (a.nodeName === 'MARK') a.replaceWith(...a.childNodes); else a.remove();
   editor.normalize();
   changed();
@@ -1076,32 +1107,39 @@ document.addEventListener('selectionchange', () => {
 selBtn.addEventListener('mousedown', e => e.preventDefault());
 selBtn.onclick = () => { selBtn.hidden = true; startComment(); };
 
-let pendingRange = null;
+let pendingRange = null, pendingWords = '';
 function startComment() {
   if (mode !== 'write') return;
   const sel = getSelection();
   if (!sel.rangeCount || !editor.contains(sel.anchorNode)) return status('Select some text first.');
+  keepComment();
   const r = sel.getRangeAt(0);
   if (anchors().some(a => r.intersectsNode(a)) || r.intersectsNode(editor.querySelector('br.sentinel')) && !r.collapsed)
-    return status('This text already has a comment. Reply in the margin.');
-  pendingRange = r.cloneRange();
-  const box = r.getBoundingClientRect(), pop = $('#pop');
-  pop.style.left = Math.min(box.left + scrollX, innerWidth - 300) + 'px';
+    return status('This text already has a comment. Reply in the side bar.');
+  pendingRange = r.cloneRange(); pendingWords = r.toString();
+  const box = r.getBoundingClientRect(), pop = $('#pop'), ta = pop.querySelector('textarea');
+  ta.value = ''; [ta.style.width, ta.style.height] = prefs.note || ['', '']; pop.hidden = false;
+  pop.style.left = Math.max(Math.min(box.left + scrollX, innerWidth - pop.offsetWidth - 20), 8) + 'px';
   pop.style.top = (box.bottom + scrollY + 8) + 'px';
-  pop.hidden = false;
-  const ta = pop.querySelector('textarea'); ta.value = ''; ta.focus();
+  ta.focus();
 }
 function finishComment(ok) {
-  const pop = $('#pop'), text = pop.querySelector('textarea').value.trim();
+  const pop = $('#pop'), ta = pop.querySelector('textarea'), text = ta.value.trim();
+  if (ok && text && mode !== 'write') return status('Finish the review first.');  // the box stays open
+  if (ta.style.width) { prefs.note = [ta.style.width, ta.style.height]; markPrefs(); }  // you dragged its corner
   pop.hidden = true;
   const r = pendingRange; pendingRange = null;
   if (!ok || !text || !r) return editor.focus();
   const ws = /\s/;
   while (!r.collapsed && r.endContainer.nodeType === 3 && r.endOffset > 0 && ws.test(r.endContainer.data[r.endOffset - 1])) r.setEnd(r.endContainer, r.endOffset - 1);
   while (!r.collapsed && r.startContainer.nodeType === 3 && r.startOffset < r.startContainer.length && ws.test(r.startContainer.data[r.startOffset])) r.setStart(r.startContainer, r.startOffset + 1);
-  putComment(r, text);
+  pushUndo(); lastUndo = 0;
+  if (r.collapsed && pendingWords) addNote(pendingWords, text); else putComment(r, text);  // collapsed: a review changed the text, so find the words again
   changed();
   if (prefs.hideComments) showPanel(true);
+}
+function keepComment() {  // you do something else while you write a comment or a reply: it goes to its place
+  if (!$('#pop').hidden) finishComment(true); else if (document.activeElement.matches('.c')) document.activeElement.blur();
 }
 function putComment(r, text) {
   if (r.collapsed) return r.insertNode(makePin([text]));
@@ -1126,6 +1164,8 @@ function enterReview(current) {
   resolvedLog = c.log; // log changes are always kept
   newlyResolved = Math.max(0, c.log.length - b.log.length);
   noteClaudeComments(b, c);
+  const l = document.activeElement, t = l.matches('.c') && (l.dataset.claude ? 'Claude: ' : '') + l.textContent.trim(), a = t && l.closest('.item').anchor;
+  if (a && !JSON.parse(a.dataset.cs).includes(t)) rec.reply = [a.textContent, t];  // you were writing this reply: it goes into its thread after the review
   renderPanel();
   document.body.classList.add('reviewing');
   editor.hidden = true; reviewEl.hidden = false; $('#reviewbar').hidden = false; $('#rwbar').hidden = true;
@@ -1186,6 +1226,7 @@ async function finishReview(force) {
     await setBaseline(result);
     noteDecision(segs.flatMap((s, i) => s.eq === undefined && (force || s.d) === 'r' ? [inWords(segs[i - 1]?.eq, s.del, s.ins, segs[i + 1]?.eq)] : []), false, force === 'r' && segs.filter(s => s.eq === undefined).length > 1);
     enterWrite(result); caretBack();
+    if (rec.reply) { addNote(...rec.reply); delete rec.reply; changed(); }
     learnRules();
   } catch (e) { status('Save failed: ' + e.message); }
   busy = false;
@@ -1195,7 +1236,10 @@ $('#rejectAll').onclick = () => finishReview('r');
 $('#done').onclick = () => finishReview(null);
 
 /* ---------- chrome: status, words, prefs, files ---------- */
-function status(s, loud) { const e = $('#status'); e.textContent = s ? '· ' + s : ''; e.title = s; e.classList.toggle('loud', !!loud); }  // loud: something failed
+function status(s, loud) {  // loud: something failed
+  const e = $('#status'); e.textContent = s ? '· ' + s : ''; e.title = s; e.classList.toggle('loud', !!loud); e.classList.remove('over');
+  if (!['', 'Saved', 'Editing…', 'Reviewing changes'].includes(s)) e.classList.toggle('over', e.scrollWidth > e.clientWidth);
+}
 addEventListener('unhandledrejection', e => status(e.reason?.message || String(e.reason), true));  // no command fails without a message
 const countWords = s => (s.match(/\S+/g) || []).length;
 const rawOf = range => { const div = document.createElement('div'); div.append(range.cloneContents()); return serialize(div); }, textOf = range => plain(rawOf(range));
@@ -1216,7 +1260,7 @@ const prefs = JSON.parse(localStorage.getItem('prefs') || '{}');
 function applyPrefs() {
   document.documentElement.dataset.theme = prefs.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   document.documentElement.dataset.font = prefs.font || 'duo';
-  document.documentElement.style.setProperty('--size', (prefs.size || 18) + 'px');
+  for (const [name, px] of [['size', 18], ['panel', 380], ['ask', 64]]) document.documentElement.style.setProperty('--' + name, (prefs[name] || px) + 'px');
   $('#fontBtn').textContent = { duo: 'Duo', serif: 'Serif', sans: 'Sans' }[prefs.font || 'duo'];
   document.body.classList.toggle('hide-comments', !!prefs.hideComments);
   $('#panel').hidden = !!prefs.hideComments || !handle;  // no panel on the start screen
@@ -1236,6 +1280,18 @@ function textSize(step) {  // 0: the default size
   const all = [14, 16, 18, 20, 22, 25, 28, 32];
   prefs.size = all[step ? Math.min(Math.max(all.indexOf(prefs.size || 18) + step, 0), all.length - 1) : 2]; applyPrefs();
 }
+// drag the edge of the side bar, or the line above the request box. A double click brings back the default size
+function grip(e, name, axis, size) {
+  e.onmousedown = first => {
+    if (first.button) return;
+    first.preventDefault(); e.classList.add('on');  // the cursor stays in the text
+    const was = size(), move = m => document.documentElement.style.setProperty('--' + name, was + first['client' + axis] - m['client' + axis] + 'px');
+    addEventListener('mousemove', move);
+    addEventListener('mouseup', m => { removeEventListener('mousemove', move); e.classList.remove('on'); if (m['client' + axis] !== first['client' + axis]) { prefs[name] = size(); applyPrefs(); } }, { once: true });
+  };
+  e.ondblclick = () => { delete prefs[name]; applyPrefs(); };
+}
+grip($('#panelGrip'), 'panel', 'X', () => $('#panel').offsetWidth); grip($('#askGrip'), 'ask', 'Y', () => $('#chatInput').offsetHeight);
 const toggleComments = () => showPanel(!!prefs.hideComments || (!!native && prefs.panelTab === 'claude'));
 document.addEventListener('keydown', e => { if (e.metaKey && e.altKey && e.code === 'KeyC') { e.preventDefault(); toggleComments(); } });
 $('#fullBtn').onclick = () => native ? call('fullscreen') : document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
@@ -1468,7 +1524,7 @@ function refreshMarks() {
 
 /* the look of Markdown: the marks and the link addresses are dim, so that the words stand out */
 const MD = /^(#{1,6}[ \t]+)(.*\S)|^(?:>[ \t]?)+|\[(?=[^\]\n]+\]\([^)\s]+\))|\]\([^)\s]+\)|(\*\*|__|(?<![\w*])\*(?!\*)|(?<!\w)_(?!_))(?=\S)([^\n]*?[^\s*_])(\*\*|__|\*|_(?!\w))/gm;
-function mdPaint(map) {
+function mdMarks(map) {
   const marks = [], heads = [], add = (list, a, b) => {
     for (let i = nodeAt(map, a); map.nodes[i]?.start < b; i++) {
       const { node, start } = map.nodes[i]; if (node.parentElement.closest('ins, .tcins')) continue;  // a change keeps its own color
@@ -1481,8 +1537,9 @@ function mdPaint(map) {
     else if (!m[3]) add(marks, a, b);
     else if (m[3] === m[5]) { add(marks, a, a + m[3].length); add(marks, b - m[5].length, b); }
   }
-  paint('md', marks, -1); paint('head', heads, -3);
+  return { marks, heads };
 }
+function mdPaint(map) { const { marks, heads } = mdMarks(map); paint('md', marks, -1); paint('head', heads, -3); }
 
 /* focus mode: dim all but the current sentence or paragraph; the caret line stays in the middle (iA Writer, Ulysses, Bear) */
 function focusPaint(map = textMap()) {
@@ -1889,7 +1946,7 @@ const fileDir = () => handle.path.replace(/\/[^/]+$/, '');
 const git = (...args) => call('git', { dir: fileDir(), args });
 
 async function chooseDraftsFolder() {
-  const dir = await call('folder');
+  const dir = await call('folder', { dir: handle?.path ? fileDir() : '' });
   if (dir) { prefs.draftsDir = dir; localStorage.setItem('prefs', JSON.stringify(prefs)); }
   return dir;
 }
@@ -1967,7 +2024,7 @@ const ASK_RULES = `You are editing a Markdown draft that is open in the Redline 
   <!-- resolved-comments
   {"quote":"<text>","thread":["<the original comments>","Claude: <what you did>"],"by":"Claude","date":"<today>"}
   -->
-  Never change or delete existing log lines.
+  Never change or delete existing log lines. The user can delete them: do not add those lines again.
 - If a comment is unclear or needs the user's decision, keep it and add {>>Claude: <question><<} after it.
 - {++new++} and {--old--} are the user's tracked edits. Keep their markup unless the user asks you to apply them.
 - Do not change text outside what the user asked for, unless the user asks for a general edit.
@@ -2010,9 +2067,11 @@ function renderChat() {
     b.onclick = stopClaude; s.append(b); d.append(s); list.push(d);
   }
   if (!list.length) list.push(el('small', '', 'Ask Claude to edit this file, then follow up: Claude remembers the chat. Selected text goes with your request. You review each edit.'));
-  $('#chatList').replaceChildren(...list);
-  $('#chatList').scrollTop = $('#chatList').scrollHeight;
   $('#chatSel').hidden = !askSel; $('#chatSel span').textContent = `With selection: “${short(askSel, 80)}”`;
+  const box = $('#chatList'), all = el('div'), more = box.firstElementChild?.childElementCount !== list.length;
+  all.append(...list); box.replaceChildren(all); if (more) box.scrollTop = 0;  // the end. Without a new message you stay where you read
+  const found = [...box.querySelectorAll('p')].map(p => mdMarks(textMap(p)));
+  paint('chatmd', found.flatMap(x => x.marks)); paint('chathead', found.flatMap(x => x.heads));
 }
 function chatLink(l) {
   if (mode !== 'write') return status('Finish the review first.');
@@ -2022,7 +2081,10 @@ function chatLink(l) {
     if (!a) return status('That comment is no longer open.');
     a.scrollIntoView({ block: 'center', behavior: 'smooth' }); a.item?.scrollIntoView({ block: 'nearest' }); flash(a);
   }
-  if (l.log) [...$('#panelList').children].find(d => d.dataset.log === l.log)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (l.log) {
+    const d = [...$('#panelList').children].find(d => d.dataset.log === l.log);
+    if (d) d.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); else status('That comment is deleted.');
+  }
 }
 // Claude's comment replies and resolved comments, from Ask Claude or from Claude Code in a terminal
 function claudeComments(body) {
@@ -2179,6 +2241,7 @@ async function askClaude(instruction, comment) {
   editor.contentEditable = 'false'; renderChat();
   status('Claude is working… (⌘. to stop)');
   try {
+    keepComment(); while (busy) await new Promise(f => setTimeout(f, 20));  // Claude must see it in the file
     await flushSave();
     await git('add', '--', name).then(() => git('commit', '-qm', `you: ${name} before edit`, '--', name)).catch(() => {});
     const parse = s => { try { return JSON.parse(s); } catch { return null; } }, sheet = await sheetRules();
@@ -2631,7 +2694,7 @@ for (const type of ['dragover', 'drop']) addEventListener(type, async e => {
   const h = await e.dataTransfer.items[0].getAsFileSystemHandle?.(); if (h) openHandle(h);
 });
 $('#openBtn').onclick = $('#openBtn2').onclick = pickOpen;
-$('#newBtn2').onclick = newDraft; if (native) $('#newBtn2').textContent = 'New draft';
+$('#newBtn').onclick = $('#newBtn2').onclick = newDraft; if (native) { $('#newBtn2').textContent = 'New draft'; $('#newBtn').title = 'Start an empty draft (⌘N)'; }
 
 async function openLast() {  // at the start
   if (!window.showOpenFilePicker && !native) { $('#emptymsg').textContent = 'This editor needs Chrome, Edge or Arc (File System Access API).'; return; }

@@ -37,7 +37,7 @@ unless the user asks for something else. Add a rule only if the user asks: one l
   {"quote":"in spring","thread":["Which month?","Claude: Changed to \"in April\"."],"by":"Claude","date":"2026-12-03"}
   -->
   ```
-  One JSON object per line, appended at the end. `thread` is the original comments plus one `Claude: ` line that says what was done. Never delete or change existing log lines.
+  One JSON object per line, appended at the end. `thread` is the original comments plus one `Claude: ` line that says what was done. Never delete or change existing log lines. The user can delete them in Redline: do not add those lines again.
 - If a comment is unclear or needs the user's decision, keep it and add a reply `{>>Claude: ...<<}` after it. Do not log it.
 - Do not change text outside what the user asked for, unless the user asks for a general edit.
 

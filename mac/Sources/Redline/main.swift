@@ -110,7 +110,9 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
                 panel.canChooseDirectories = true
                 panel.canChooseFiles = false
                 panel.canCreateDirectories = true
-                panel.message = "Choose your drafts folder. New drafts and your style sheet go there."
+                panel.message = "Choose the folder for your drafts. New drafts and your style sheet go there. Redline asks this one time."
+                panel.prompt = "Use This Folder"
+                if let dir = body["dir"] as? String, !dir.isEmpty { panel.directoryURL = URL(fileURLWithPath: dir) }  // the folder of the open file
                 run(panel) { replyHandler($0, nil) }
             case "git":
                 runProcess("/usr/bin/git", body["args"] as? [String] ?? [], in: body["dir"] as? String ?? "", reply: replyHandler)

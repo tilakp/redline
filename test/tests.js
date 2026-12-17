@@ -182,6 +182,57 @@ async function run() {
     is('a resolved comment is in the log', [serialize(), log.quote, log.thread, log.by], ['We ship in spring.\n', 'spring', ['Which month?'], 'you']);
   });
 
+  await test('a half-written comment is not lost', async () => {
+    const body = 'We ship in spring this year.\n', done = 'We ship in spring {==this year==}{>>half<<}.\n', box = $('#pop');
+    const write = (words, text) => { select(words); startComment(); box.querySelector('textarea').value = text; };
+    let p = await open('half.md', body); write('this year', 'half'); const q = await open('other.md', 'Other.\n');
+    is('another file opens', [await disk(p), await disk(q), serialize(), box.hidden], [done, 'Other.\n', 'Other.\n', true]);
+    p = await open('half-2.md', body); write('this year', 'half'); write('spring', ''); is('a second comment', [serialize(), box.hidden], [done, false]); finishComment(false);
+    p = await open('half-3.md', body); write('this year', 'half'); await put(p, body.replace('spring', 'April')); await poll(); finishComment(true);
+    is('a review starts: the box stays open', [mode, box.hidden, $('#status').textContent], ['review', false, '· Finish the review first.']);
+    await finishReview('a'); finishComment(true); await pause(); is('after the review it goes on its words', await disk(p), done.replace('spring', 'April'));
+    p = await open('half-4.md', body); write('this year', 'half'); let seen; fake.claude = async () => { seen = await disk(p); return JSON.stringify({ result: 'Done.', session_id: 's' }); };
+    await askClaude('Address my comment.'); delete fake.claude; is('Claude sees it', [seen, box.hidden], [done, true]);
+    const thread = 'We ship in {==spring==}{>>Which month?<<} this year.\n', more = thread.replace('<<}', '<<}{>>half<<}');
+    const reply = () => { showPanel(true); [...$('#panelList').querySelectorAll('button')].find(b => b.textContent === 'Reply').click(); type('half'); };
+    p = await open('half-5.md', thread); reply(); await open('other-2.md', 'Other.\n'); is('a reply: another file opens', [await disk(p), serialize()], [more, 'Other.\n']);
+    p = await open('half-6.md', thread); reply(); await put(p, thread.replace('We', 'We will')); await poll(); await finishReview('a'); await until(() => !dirty && !busy);
+    is('a reply: after the review it is in its thread', await disk(p), more.replace('We', 'We will'));
+  });
+
+  await test('resolved comments', async () => {
+    const entry = n => JSON.stringify({ quote: `q${n}`, thread: [`c${n}`], by: 'you', date: '2026-12-03' }), body = 'We ship in {==spring==}{>>Which month?<<}.\n';
+    const p = await open('resolved.md', `${body}\n<!-- resolved-comments\n${[1, 2, 3].map(entry).join('\n')}\n-->\n`);
+    const click = (name, i = 0) => [...$('#panelList').querySelectorAll('button')].filter(b => b.textContent === name)[i].click();
+    const inFile = async () => { await until(() => !busy && !dirty); return (await disk(p)).match(/q\d/g) || []; };
+    select('We', true); type(' all'); await pause();
+    click('Delete', 1); is('delete one', [await inFile(), $('#status').textContent], [['q1', 'q3'], '· Comment deleted. ⌘Z brings it back.']);
+    editUndo(); is('undo brings it back', await inFile(), ['q1', 'q2', 'q3']);
+    editUndo(); await pause(); is('then undo removes what you typed before', serialize(), body);
+    click('Delete all'); await inFile(); is('delete all removes the block from the file', await disk(p), body);
+    editUndo(); is('undo brings all back', await inFile(), ['q1', 'q2', 'q3']); editRedo(); is('redo', await inFile(), []); editUndo();
+    click('Resolve'); is('resolve', [anchors().length, (await inFile()).length, resolvedLog.length], [0, 3, 4]);
+    editUndo(); await inFile(); is('undo opens the comment again', [serialize(), resolvedLog.length], [body, 3]);
+    await put(p, (await disk(p)).replace('We ship', 'We will ship')); await poll();
+    is('no delete in a review', [mode, $('#panelList').textContent.includes('Delete')], ['review', false]); await finishReview('a');
+  });
+
+  await test('the side bar', async () => {
+    await open('side.md', 'We ship in {==spring==}{>>Which month?<<}{>>Claude: Is it April?<<}.\n'); showPanel(true, 'claude'); chatAdd({ who: 'claude', text: '**Yes**, it is.' });
+    const mouse = (type, e, x = 0, y = 0) => e.dispatchEvent(new MouseEvent(type, { clientX: 500 + x, clientY: 400 + y, bubbles: true, cancelable: true }));
+    const drag = (e, x, y) => { mouse('mousedown', e); mouse('mousemove', window, x, y); mouse('mouseup', window, x, y); mouse('mousemove', window); };
+    const width = () => [$('#panel').offsetWidth, Math.round(innerWidth - $('#wrap').getBoundingClientRect().right + parseFloat(getComputedStyle($('#wrap')).paddingRight)) - 32], input = $('#chatInput');
+    const was = width(); drag($('#panelGrip'), -100, 0); is('drag the edge: the side bar is wider, and the text makes room', [was, width(), prefs.panel], [[380, 380], [480, 480], 480]);
+    drag($('#panelGrip'), -5000, 0); is('the text keeps its room', width()[0], innerWidth - 380); mouse('dblclick', $('#panelGrip')); is('a double click brings back the default', [width()[0], 'panel' in prefs], [380, false]);
+    drag($('#askGrip'), 0, -100); is('drag the line: the request box is higher', [input.offsetHeight, prefs.ask], [164, 164]); mouse('dblclick', $('#askGrip'));
+    input.value = 'One line.\n'.repeat(8); const high = input.offsetHeight; input.value = 'One line.\n'.repeat(99); is('the box grows with the text, but only to half of the window', [high > 150 && high < 300, input.offsetHeight], [true, Math.round(innerHeight / 2)]); input.value = '';
+    const font = e => getComputedStyle(e).fontFamily; prefs.font = 'serif'; applyPrefs(); select('We ship'); startComment();
+    is('comments and chat have the font of the text', [$('#chatList p'), input, $('#panel .c'), $('#pop textarea')].map(e => font(e) === font(editor) && font(e).startsWith('Charter')), [true, true, true, true]); finishComment(false); delete prefs.font; applyPrefs();
+    is('the marks in an answer are dim', [...CSS.highlights.get('chatmd')].map(String), ['**', '**']);
+    select('We ship'); startComment(); $('#pop textarea').style.width = '400px'; $('#pop textarea').style.height = '150px'; finishComment(false);
+    select('We ship'); startComment(); is('the comment box keeps the size that you gave it', [$('#pop textarea').offsetWidth, $('#pop textarea').offsetHeight], [400, 150]); finishComment(false); delete prefs.note;
+  });
+
   await test('compare and paste edits', async () => {
     is('word diff', compareMarkup('The cat sat.', 'The dog sat.'), 'The {--cat--}{++dog++} sat.');
     is('comments stay', compareMarkup('A {==cat==}{>>Why?<<} sat.', 'A dog sat.').includes('{>>Why?<<}'));
@@ -233,6 +284,11 @@ async function run() {
     for (let i = 0; i < 3; i++) $('#sendShow').click(); is('Show goes to each of them', String(getSelection()), '[name]');
     document.execCommand('insertText', false, 'Tom'); refreshMarks(); is('the list gets shorter', shown(), '1 open comment, 1 tracked change (the copy has the new text), “TBD”');
     select('Thanks'); await copyForEmail(); is('only the part that you copied', [clip.text, shown()], ['Thanks', '']);
+  });
+
+  await test('the New button', async () => {
+    const p = await open('old-draft.md', 'One.\n'); select('One.', true); type(' Two.'); $('#newBtn').click(); await until(() => handle.path !== p);
+    is('an empty draft, and the old one is saved', [handle.name, serialize(), await disk(p)], [`${new Date().toLocaleDateString('sv')} draft.md`, '', 'One. Two.\n']);
   });
 
   await test('drafts', async () => {
@@ -344,6 +400,12 @@ async function run() {
     select('one'); type('two'); await flushSave(); await openVersions();
     is('a list of the versions', $('#pickList').textContent.endsWith('first'));
     $('#pickList button').click(); is('the differences show', await until(() => changes().length)); is('tracked changes', serialize(), 'Version {--two--}{++one++}.\n');
+  });
+
+  await test('messages', async () => {
+    await open('message.md', 'One.\n'); const e = $('#status'), over = (s, loud) => { status(s, loud); return [e.classList.contains('over'), e.scrollWidth <= e.clientWidth]; };
+    is('a message that has no room in the bar goes above it', [over('Short.'), over('Long words. '.repeat(50), true), over('Short.')], [[false, true], [true, true], [false, true]]);
+    status('Long words. '.repeat(50)); select('One.', true); type(' Two.'); is('it goes away when you type', [e.textContent, e.className], ['· Editing…', '']);
   });
 
   await test('errors', async () => {
