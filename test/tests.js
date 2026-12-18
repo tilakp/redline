@@ -402,6 +402,50 @@ async function run() {
     $('#pickList button').click(); is('the differences show', await until(() => changes().length)); is('tracked changes', serialize(), 'Version {--two--}{++one++}.\n');
   });
 
+  await test('focus', async () => {
+    await open('focus.md', '# Plan\n\nThe show is on 9 June, e.g. in hall B. Dr. Lee approves it by 12 p.m. on Friday. We need three people.\n\n- posters in two sizes, i.e. A1 and A2\n');
+    const bright = w => {  // the text that is not dim when the cursor is after w
+      select(w, true); focusPaint(); const m = textMap(), t = m.text, rs = [...CSS.highlights.get('dim')].map(r => [mapOffset(m, r.startContainer, r.startOffset), mapOffset(m, r.endContainer, r.endOffset)]);
+      return t.slice(rs.find(r => r[0] === 0)?.[1] ?? 0, rs.find(r => r[1] === t.length)?.[0] ?? t.length);
+    };
+    prefs.focus = 'sentence'; markPrefs();
+    is('a sentence does not end after e.g., Dr., p.m. or i.e.', ['hall', 'Lee', 'Friday', 'three', 'A1'].map(bright),
+      ['The show is on 9 June, e.g. in hall B. ', 'Dr. Lee approves it by 12 p.m. on Friday. ', 'Dr. Lee approves it by 12 p.m. on Friday. ', 'We need three people.', '- posters in two sizes, i.e. A1 and A2']);
+    prefs.focus = 'paragraph'; markPrefs(); is('a paragraph', bright('Lee'), 'The show is on 9 June, e.g. in hall B. Dr. Lee approves it by 12 p.m. on Friday. We need three people.');
+    await open('focus-long.md', Array.from({ length: 30 }, (_, i) => `Paragraph ${i + 1} has one sentence.`).join('\n\n') + '\n');
+    const middle = w => { const m = textMap(), i = m.text.indexOf(w), b = mapRange(m, i, i + w.length).getBoundingClientRect(); return Math.abs(b.top + b.height / 2 - innerHeight / 2) < 15; };
+    select('Paragraph 1 ', true); centerCaret(); const first = middle('Paragraph 1 ');
+    select('Paragraph 30 ', true); centerCaret(); is('the first and the last line can be in the middle', [first, middle('Paragraph 30 ')], [true, true]);
+    select('Paragraph 12 ', true); scrollBy(0, getSelection().getRangeAt(0).getBoundingClientRect().top - innerHeight / 4);  // the line is in the top quarter
+    const before = middle('Paragraph 12 '); editor.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); editor.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    is('a click puts the line in the middle', [before, await until(() => middle('Paragraph 12 '))], [false, true]);
+    await new Promise(f => setTimeout(f, 500)); select('Paragraph 14', false); const y = scrollY; editor.dispatchEvent(new MouseEvent('click', { bubbles: true })); await new Promise(f => setTimeout(f, 800));
+    is('but not a double click that selects words', [getSelection().toString(), scrollY], ['Paragraph 14', y]);
+    select('Paragraph 20 ', true); scrollBy(0, getSelection().getRangeAt(0).getBoundingClientRect().top - innerHeight / 4);
+    editor.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); editor.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    $('#panelBtn').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); await new Promise(f => setTimeout(f, 800));
+    is('and not when you click in another place', middle('Paragraph 20 '), false);
+    prefs.focus = ''; markPrefs();
+  });
+
+  await test('comments in a review', async () => {
+    const body = 'We ship {==in spring==}{>>Which month? The price is low then.<<}. The price is {==low==}{>>Too low?<<} for us.\n\nThe team is {==small==}{>>Who?<<}.\n\nThanks.{>>Add a date.<<}\n';
+    const p = await open('review-comments.md', body), claude = body.replace('low then.<<}', 'low then.<<}{>>Claude: April or May?<<}').replace('{==small==}{>>Who?<<}', 'Ana and Ben');
+    await put(p, claude); await poll();
+    const marks = () => [...reviewEl.querySelectorAll('.cpill')].map(m => [m.closest('del, ins')?.nodeName || '', m.textContent, m.title]);
+    const items = () => [...$('#panelList').querySelectorAll('.item.open')].map(d => [...d.children].map(e => (e.className ? e.className + ': ' : '') + e.textContent));
+    is('no comment text in the text', [mode, /Which|Too low|April|Who|date/.test(reviewEl.textContent)], ['review', false]);
+    is('a ✱ for a comment that changed and for a comment at a point', marks(), [['INS', '✱', 'Claude: April or May?'], ['DEL', '✱', 'Who?'], ['', '✱', 'Add a date.']]);
+    is('the side bar has the threads, and Claude\'s reply is new', [items(), $('#tabComments').textContent],
+      [[['in spring', 'Which month? The price is low then.', 'claude new: April or May?'], ['low', 'Too low?'], ['Comment at a point', 'Add a date.']], 'Comments (3)']);
+    const hl = w => [...reviewEl.querySelectorAll('.hl')].find(h => h.textContent === w), active = () => $('#panelList .item.active q')?.textContent;
+    showPanel(false); hl('low').click(); is('a click on a highlight opens the thread of these words', [document.body.classList.contains('panel-open'), active()], [true, 'low']);
+    await new Promise(f => setTimeout(f, 1600)); reviewEl.querySelector('ins .cpill').click(); is('a click on a ✱ opens the thread of the comment', active(), 'in spring');
+    reviewEl.querySelector('ins .cpill').closest('.chg').querySelector('.x button:last-child').click();
+    is('a rejected reply goes from the side bar', items()[0], ['in spring', 'Which month? The price is low then.']);
+    await finishReview(null); is('Done keeps the decisions', await disk(p), body.replace('{==small==}{>>Who?<<}', 'Ana and Ben'));
+  });
+
   await test('messages', async () => {
     await open('message.md', 'One.\n'); const e = $('#status'), over = (s, loud) => { status(s, loud); return [e.classList.contains('over'), e.scrollWidth <= e.clientWidth]; };
     is('a message that has no room in the bar goes above it', [over('Short.'), over('Long words. '.repeat(50), true), over('Short.')], [[false, true], [true, true], [false, true]]);

@@ -33,6 +33,7 @@
 
   html { scroll-padding: 72px 0 88px; }  /* the line that you type on is never behind the top bar or the bottom bar */
   .wrap { display: flex; justify-content: center; padding: 14vh 2rem 40vh; }
+  body.focus-on #editor { margin: 36vh 0 10vh; }  /* with the padding of .wrap, 50vh: the first and the last line can be in the middle too. Not in a review */
   #page { width: min(37.8em, 100%); position: relative; }
   #editor, #review { outline: none; white-space: pre-wrap; word-wrap: break-word; caret-color: var(--accent); min-height: 50vh; }
 
@@ -54,7 +55,7 @@
   .chg .x button { font-size: 12px; padding: 4px 8px; }
   .why { padding: 5px 8px 3px; color: var(--fg); font: 13px/1.45 var(--font); white-space: normal; } .why:empty { display: none; }
   .hl { background: var(--hl); }
-  .cpill { font-size: .78em; background: var(--line); border-radius: 10px; padding: 1px 8px; margin: 0 2px; white-space: normal; }
+  .cpill { color: var(--accent); font-size: .8em; padding: 0 2px; cursor: pointer; } .chg .cpill { color: inherit; }  /* a comment in a review: its thread is in the side bar */
 
   .topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 10; display: flex; gap: 8px; align-items: center; justify-content: center;
                padding: 10px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px);
@@ -105,6 +106,7 @@
   #panel .c { margin: 6px -8px 0; padding: 2px 8px; outline: none; border-radius: 6px; cursor: text; }
   #panel .c:focus { background: var(--note-bg); box-shadow: 0 0 0 1px var(--accent); } #panel .c:empty::before { content: "Reply"; color: var(--dim); }
   #panel .c.claude::before, #panel p.claude::before { content: "Claude"; display: block; color: color-mix(in srgb, var(--accent) 55%, var(--fg)); }
+  #panel p.new::before { content: "New"; display: block; color: var(--ins); } #panel p.claude.new::before { content: "Claude · new"; }
   #panel .acts { display: flex; gap: 2px; align-items: center; justify-content: flex-end; margin: 6px -8px 0 0; } #panel .acts small { flex: 1; }
   #panel .acts button { opacity: .5; } #panel .item:hover .acts button, #panel .item.active .acts button { opacity: 1; }
   #panel .tabs { display: flex; gap: 2px; align-items: center; margin: -10px -18px 0; padding: 0 10px; border-bottom: 1px solid var(--line); } #panelList > small { margin-top: 14px; }
@@ -1027,9 +1029,16 @@ function sideBtn(name, act, title = '') {
   b.onclick = () => { if (document.activeElement.matches('.c')) document.activeElement.blur(); act(); };
   return b;
 }
+// the comments of a review: those of the text that Done keeps. A comment that is not in your text is new
+function reviewThreads() {
+  const parse = text => [...text.matchAll(CM)].map(m => ({ quote: plain(m[1] || ''), cs: comments(m[2] || m[3]) }));
+  const was = parse(segs.map(s => s.eq ?? s.del).join('')).flatMap(t => t.cs);
+  return parse(segs.map(s => s.eq ?? (s.d === 'r' ? s.del : s.ins)).join(''))
+    .map(t => ({ ...t, cs: t.cs.map(c => { const i = was.indexOf(c); if (i >= 0) was.splice(i, 1); return [c, i < 0]; }) }));
+}
 function renderPanel() {
-  const open = mode === 'write' ? anchors() : [], list = [];
-  $('#panelBtn').textContent = $('#tabComments').textContent = 'Comments' + (open.length ? ` (${open.length})` : '');
+  const open = mode === 'write' ? anchors() : [], threads = mode === 'review' ? reviewThreads() : [], list = [], n = open.length + threads.length;
+  $('#panelBtn').textContent = $('#tabComments').textContent = 'Comments' + (n ? ` (${n})` : '');
   for (const a of open) {
     const d = el('div', 'item open'); d.anchor = a; a.item = d;
     const q = el('q', '', a.nodeName === 'MARK' ? a.textContent : 'Comment at a point');
@@ -1045,7 +1054,16 @@ function renderPanel() {
     d.addEventListener('mouseleave', () => activate(a, false));
     list.push(d);
   }
-  if (!open.length) list.push(el('small', '', 'Select text and click ✱ Comment.'));
+  for (const t of threads) {  // in a review you read them; you reply when the review is done
+    const d = el('div', 'item open'), q = el('q', '', t.quote || 'Comment at a point'); d.append(q);
+    q.onclick = () => {
+      const hs = [...reviewEl.querySelectorAll('.hl')].filter(h => !h.closest('del')), w = t.quote.trim();
+      (hs.find(h => h.textContent.trim() === w) || hs.find(h => w.includes(h.textContent.trim())))?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    };
+    for (const [c, isNew] of t.cs) d.append(el('p', [/^claude:/i.test(c) && 'claude', isNew && 'new'].filter(Boolean).join(' '), c.replace(/^claude:\s*/i, '')));
+    list.push(d);
+  }
+  if (!n) list.push(el('small', '', 'Select text and click ✱ Comment.'));
   if (resolvedLog.length) {
     const h = el('h3', '', `Resolved · ${resolvedLog.length}`); list.push(h);
     if (mode === 'write' && resolvedLog.length > 1) h.append(sideBtn('Delete all', () => deleteResolved(resolvedLog)));
@@ -1068,6 +1086,13 @@ function deleteResolved(list) {
   status(`${what} deleted. ⌘Z brings ${one ? 'it' : 'them'} back.`);
 }
 
+reviewEl.addEventListener('click', e => {  // a comment in a review: its thread in the side bar
+  const m = mode === 'review' && e.target.closest('.hl, .cpill'); if (!m) return;
+  const hl = m.classList.contains('hl'), key = (hl ? m.textContent : m.title.replace(/^claude:\s*/i, '')).trim();
+  showPanel(true);
+  const d = [...$('#panelList').querySelectorAll('.item')].find(d => [...d.querySelectorAll(hl ? 'q' : 'p')].some(e => e.textContent.includes(key)));
+  if (d) { d.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); d.classList.add('active'); setTimeout(() => d.classList.remove('active'), 1500); }
+});
 function activate(a, on) { a.classList.toggle('active', on); a.item?.classList.toggle('active', on); }
 function flash(a) { activate(a, true); setTimeout(() => activate(a, false), 1500); }
 // one setting shows or hides everything about comments: the highlights and the panel
@@ -1180,9 +1205,11 @@ function renderReview() {
   const emit = (str, parent) => {
     for (const p of str.split(/(\{>>[\s\S]*?<<\}|\{==|==\}|\{\+\+|\+\+\}|\{--|--\})/)) {
       if (!p) continue;
-      if (marks[p]) st = { ...st, [marks[p][0]]: marks[p][1] };
-      else if (p.startsWith('{>>')) parent.append(Object.assign(document.createElement('span'), { className: 'cpill', textContent: '✱ ' + p.slice(3, -3) }));
-      else {
+      if (marks[p]) st = { ...st, [marks[p][0]]: marks[p][1], words: p === '==}' };
+      else if (p.startsWith('{>>')) {  // as when you write: the words keep their highlight, and the thread is in the side bar. A ✱ shows a comment at a point, or one that changed
+        if (!st.words || parent !== frag) parent.append(Object.assign(el('span', 'cpill', '✱'), { title: p.slice(3, -3) }));
+      } else {
+        st.words = false;
         const cls = [st.hl && 'hl', st.ins && 'tcins', st.del && 'tcdel'].filter(Boolean).join(' ');
         parent.append(cls ? Object.assign(document.createElement('span'), { className: cls, textContent: p }) : p);
       }
@@ -1202,7 +1229,7 @@ function renderReview() {
     c.onmouseenter = () => keepIn(x, 0);
     for (const [label, d] of [['✓ Accept', 'a'], ['✕ Reject', 'r']]) {
       const b = Object.assign(document.createElement('button'), { textContent: label });
-      b.onclick = () => { s.d = s.d === d ? null : d; c.className = 'chg' + (s.d ? ' ' + s.d : ''); countLeft(); };
+      b.onclick = () => { s.d = s.d === d ? null : d; c.className = 'chg' + (s.d ? ' ' + s.d : ''); countLeft(); renderPanel(); };
       x.append(b);
     }
     c.seg = s;
@@ -1547,22 +1574,29 @@ function focusPaint(map = textMap()) {
   if (!prefs.focus || !map.nodes.length || !sel.rangeCount || !editor.contains(sel.focusNode)) return paint('dim', []);
   const t = map.text, c = mapOffset(map, sel.focusNode, sel.focusOffset);
   let s = t.lastIndexOf('\n', c - 1) + 1, e = t.indexOf('\n', c); if (e < 0) e = t.length;
-  if (prefs.focus === 'sentence') {
-    const ends = [...t.slice(s, e).matchAll(/[.!?…]+["'”’)\]]*\s+/g)].map(m => s + m.index + m[0].length);
-    const before = ends.filter(x => x <= c), after = ends.find(x => x > c);
-    if (before.length) s = before[before.length - 1];
-    if (after !== undefined) e = after;
-  }
+  if (prefs.focus === 'sentence') [s, e] = sentenceAt(t, s, e, c);
   paint('dim', [[0, s], [e, t.length]].filter(([a, b]) => b > a).map(([a, b]) => mapRange(map, a, b)));
 }
-function centerCaret() {
+const SENTENCES = new Intl.Segmenter('en', { granularity: 'sentence' }), NO_END = /(?:^|[\s(])(?:Mr|Mrs|Ms|Dr|Prof|St|vs|cf|e\.g|i\.e)\.\s*$/i;
+function sentenceAt(t, s, e, c) {  // the sentence at c in the paragraph from s to e: the rules of macOS, as for read aloud. "Dr." or "i.e." does not end it
+  let a = s;
+  for (const { index, segment } of SENTENCES.segment(t.slice(s, e))) {
+    const b = s + index + segment.length;
+    if (NO_END.test(segment) && b < e) continue;
+    if (b > c || b >= e) return [a, b];
+    a = b;
+  }
+  return [a, e];
+}
+function centerCaret(smooth) {
   const sel = getSelection(); if (!sel.rangeCount || !editor.contains(sel.focusNode)) return;
   const r = sel.getRangeAt(0).cloneRange(); r.collapse(false);
   let b = r.getClientRects()[0], down = 0;
   if (!b) {  // an empty line: one line below the new line before it
     const map = textMap(), c = mapOffset(map, sel.focusNode, sel.focusOffset); b = c && mapRange(map, c - 1, c).getClientRects()[0]; down = parseFloat(getComputedStyle(editor).lineHeight);
   }
-  if (b) scrollBy(0, b.top + down + b.height / 2 - innerHeight / 2);
+  const y = b && b.top + down + b.height / 2 - innerHeight / 2;
+  if (b) smooth ? scrollBy({ top: y, behavior: 'smooth' }) : scrollBy(0, y);
 }
 function toggleFocus() {
   const order = [undefined, 'sentence', 'paragraph'];
@@ -1571,6 +1605,11 @@ function toggleFocus() {
 }
 document.addEventListener('selectionchange', () => { if (prefs.focus && mode === 'write') requestAnimationFrame(() => focusPaint()); });
 editor.addEventListener('keyup', e => { if (prefs.focus && e.key.startsWith('Arrow')) centerCaret(); });
+// a click puts the line in the middle too, after the time of a double click. Not for a selection, and not when you scroll
+let clickTimer;
+addEventListener('mousedown', () => clearTimeout(clickTimer));
+addEventListener('wheel', () => clearTimeout(clickTimer), { passive: true });
+editor.addEventListener('click', () => { if (prefs.focus) clickTimer = setTimeout(() => getSelection().isCollapsed && centerCaret(true), 500); });
 
 /* style check: marks on words to remove and on long sentences while you write, on this computer only (iA Writer Style Check, Hemingway) */
 const STYLE_BUILTIN = {
@@ -1902,7 +1941,7 @@ function navDecide(accept) {
   if (mode === 'rewrite') return endRewrite(accept);
   if (!navCur?.isConnected) return navGo(1);  // first show the next change, then decide
   const e = navCur;
-  if (mode === 'review') { e.seg.d = accept ? 'a' : 'r'; e.className = 'chg ' + e.seg.d; countLeft(); return navGo(1); }
+  if (mode === 'review') { e.seg.d = accept ? 'a' : 'r'; e.className = 'chg ' + e.seg.d; countLeft(); renderPanel(); return navGo(1); }
   if (!e.classList.contains('tc')) return navGo(1);  // a comment: move on
   navSet(null);
   const r = document.createRange(); r.setStartBefore(e); r.collapse(true);
