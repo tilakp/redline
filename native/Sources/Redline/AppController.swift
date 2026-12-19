@@ -13,7 +13,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var mode = Mode.write
     var review: ReviewController?
     /// Claude or a model is working on this file.
-    var busy: Bool { asking }
+    var busy: Bool { asking || aiBusy }
+
+    // AI suggestions, writing styles and the style sheet
+    var aiBusy = false
+    var aiStopped = false
+    var aiRun: AIRun?
+    var rewrite: Rewrite?
+    var rewriteBar: NSStackView!
+    let rewriteTitle = AppController.label(bold: true)
+    let rewriteFacts = AppController.label()
+    var rewriteShow: NSButton!
+    var picker: Picker?
+    var dialog: Dialog?
+    lazy var learn = Learn.load()
+    var learning = false
+    var learnRun: AIRun?
+    private let undo = UndoManager(), noUndo = UndoManager()
 
     // the chat with Claude
     var chat = Chat()
@@ -117,6 +133,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func windowWillClose(_ note: Notification) { save(); rememberPlace() }
 
+    /// While a writing style shows, the text is not yours to change: undo waits until you keep the new or the old text.
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { mode == .rewrite ? noUndo : undo }
+
     private func buildWindow() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -193,6 +212,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         content.addSubview(reviewBar)
         setupPopup()
 
+        // the top bar of a writing style: keep the new or the old text
+        rewriteShow = button("Show old text", #selector(toggleRewriteText(_:)), "See the old text in its place")
+        let keepNew = button("Keep new text", #selector(keepNewText(_:)), "⌥⌘A")
+        keepNew.contentTintColor = Look.accent
+        keepNew.font = .systemFont(ofSize: 13, weight: .semibold)
+        rewriteFacts.textColor = Look.deleted
+        rewriteFacts.lineBreakMode = .byTruncatingTail
+        rewriteFacts.setContentCompressionResistancePriority(.init(100), for: .horizontal)
+        rewriteBar = NSStackView(views: [rewriteTitle, rewriteFacts, rewriteShow,
+                                         button("Keep old text", #selector(keepOldText(_:)), "⌥⌘R"), keepNew])
+        rewriteBar.spacing = 8
+        rewriteBar.setCustomSpacing(16, after: rewriteShow)
+        rewriteBar.translatesAutoresizingMaskIntoConstraints = false
+        rewriteBar.isHidden = true
+        content.addSubview(rewriteBar)
+
         banner = Banner(buttons: [button("Restore mine", #selector(restoreMine(_:)), "Put your version in the file"),
                                   button("Copy mine", #selector(copyMine(_:)), "Copy your version"),
                                   button("Discard", #selector(discardMine(_:)), "Forget your version")])
@@ -238,6 +273,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             changeBar.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
             reviewBar.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             reviewBar.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
+            rewriteBar.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+            rewriteBar.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
+            rewriteBar.widthAnchor.constraint(lessThanOrEqualTo: scroll.widthAnchor, constant: -40),
             banner.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             banner.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -52),
             empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
@@ -354,16 +392,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @objc func rejectChange(_ sender: Any?) { decide(accept: false) }
     private func decide(accept: Bool) {
         if mode == .review { return decideAndGo(accept) }
-        if !editor.decide(editor.changeRanges(), accept: accept) { say("Put the caret in a tracked change first") }
+        if mode == .rewrite { return endRewrite(accept) }
+        if !decideChanges(editor.changeRanges(), accept: accept) { say("Put the caret in a tracked change first") }
         else { editor.selectChange(forward: true) }
     }
     @objc func acceptAll(_ sender: Any?) {
         if mode == .review { return finishReview(.accept) }
-        editor.decide(Tracking.changes(in: editor.store), accept: true)
+        _ = decideChanges(Tracking.changes(in: editor.store), accept: true)
     }
     @objc func rejectAll(_ sender: Any?) {
         if mode == .review { return finishReview(.reject) }
-        editor.decide(Tracking.changes(in: editor.store), accept: false)
+        _ = decideChanges(Tracking.changes(in: editor.store), accept: false)
     }
     @objc func nextChange(_ sender: Any?) {
         if mode == .review { return goToChange(true) }
@@ -443,7 +482,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func open(_ u: URL) {
         if u == url { return }
-        if asking {  // the result of Claude's work goes to the file and the chat that it is for
+        if busy {  // the result of the work goes to the file and the chat that it is for
             pendingOpen = u
             return say("The other file opens after this work. ⌘. stops it.")
         }
@@ -476,6 +515,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         defaults.set(u.path, forKey: "lastFile")
         if !testing { NSDocumentController.shared.noteNewRecentDocumentURL(u) }
         window.makeFirstResponder(editor)
+        learnRules()
         updateCounts()
         say("")
     }
@@ -487,7 +527,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// Another app (Claude, git, a sync service) changed the file: you review the changes.
     /// If you typed in the meantime and it is not saved, your version is kept, and the banner offers it.
     func checkDisk(force: Bool = false) {
-        guard let url, !asking || force else { return }  // while Claude works, its edits wait for the end
+        guard let url, !asking || force, mode != .rewrite else { return }  // while Claude works, its edits wait for the end
         guard let d = Self.date(url) else { say("The file is not there any more. Your text is safe here until you close the window.", loud: true); return }
         guard d != lastDate || force else { return }
         lastDate = d
@@ -525,7 +565,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         open(u)
     }
 
-    private func draftsFolder(ask: Bool) -> URL? {
+    func draftsFolder(ask: Bool) -> URL? {
         if let p = defaults.string(forKey: "draftsFolder"), FileManager.default.fileExists(atPath: p) { return URL(fileURLWithPath: p) }
         return ask ? chooseFolder() : nil
     }
@@ -582,13 +622,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         case #selector(nextFocus(_:)): item.state = editor.focusMode != .off ? .on : .off
         case #selector(toggleComments(_:)): item.state = sidebarOpen && sidebar.tab == .comments ? .on : .off
         case #selector(addComment(_:)): return mode == .write && url != nil
-        case #selector(stopClaude(_:)): return asking
+        case #selector(stopClaude(_:)): return asking || aiBusy
+        case #selector(proofread(_:)), #selector(tighten(_:)), #selector(writingStyles(_:)), #selector(readerCheck(_:)):
+            return url != nil && mode == .write && !busy
         case #selector(openAsk(_:)): return url != nil
         case #selector(chooseFont(_:)): item.state = item.representedObject as? String == defaults.string(forKey: "font") ? .on : .off
         case #selector(chooseTheme(_:)): item.state = item.representedObject as? String == defaults.string(forKey: "theme") ? .on : .off
-        case #selector(acceptChange(_:)), #selector(rejectChange(_:)): return !editor.changeRanges().isEmpty
+        case #selector(acceptChange(_:)), #selector(rejectChange(_:)):  // a review has no tracked changes: it has its own
+            return mode == .review ? (review?.changeCount ?? 0) > 0 : mode == .rewrite || !editor.changeRanges().isEmpty
         case #selector(acceptAll(_:)), #selector(rejectAll(_:)), #selector(nextChange(_:)), #selector(previousChange(_:)):
-            return !Tracking.changes(in: editor.store).isEmpty
+            return mode == .review ? (review?.changeCount ?? 0) > 0 : mode == .write && !Tracking.changes(in: editor.store).isEmpty
         default: break
         }
         return true
@@ -623,6 +666,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         _ = menu("Redline", [
             item("About Redline Native", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             .separator(),
+            item("Settings…", #selector(openSettings(_:)), ","),
+            .separator(),
             item("Hide Redline", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             item("Show All", #selector(NSApplication.unhideAllApplications(_:))),
@@ -647,7 +692,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             item("Cut", #selector(NSText.cut(_:)), "x"),
             item("Copy", #selector(NSText.copy(_:)), "c"),
             item("Paste", #selector(NSText.paste(_:)), "v"),
-            item("Paste as Plain Text", #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .option, .shift]),
+            item("Paste as Plain Text", #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .shift]),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
             .separator(),
             sub("Find", [
@@ -691,7 +736,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         ])
         _ = menu("Review", [
             item("Ask Claude", #selector(openAsk(_:)), "k"),
-            item("Stop Claude", #selector(stopClaude(_:)), "."),
+            item("Proofread", #selector(proofread(_:)), "p", [.command, .option]),
+            item("Tighten", #selector(tighten(_:)), "t", [.command, .option]),
+            item("Writing Styles…", #selector(writingStyles(_:)), "s", [.command, .option]),
+            item("Reader Check…", #selector(readerCheck(_:))),
+            item("Stop", #selector(stopClaude(_:)), "."),
+            item("Open Style Sheet", #selector(openStyleSheet(_:))),
             .separator(),
             item("Add Comment", #selector(addComment(_:)), "m", [.command, .option]),
             .separator(),

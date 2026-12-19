@@ -113,6 +113,7 @@ enum Look {
             if a[.pin] != nil { lm.addTemporaryAttribute(.foregroundColor, value: comments ? accent : dim, forCharacterRange: r) }
             if a[.reviewHL] != nil { lm.addTemporaryAttribute(.backgroundColor, value: highlight, forCharacterRange: r) }
             if a[.reviewPin] != nil { lm.addTemporaryAttribute(.foregroundColor, value: accent, forCharacterRange: r) }
+            if a[.outside] != nil { lm.addTemporaryAttribute(.foregroundColor, value: dim, forCharacterRange: r) }
             switch a[.change] as? String {  // a change keeps its own color
             case "ins":
                 lm.addTemporaryAttributes([.foregroundColor: inserted, .underlineStyle: NSUnderlineStyle.single.rawValue,

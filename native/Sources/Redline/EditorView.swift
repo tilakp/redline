@@ -105,6 +105,17 @@ final class EditorView: NSTextView, NSTextViewDelegate {
         paint()
     }
 
+    /// Shows another text for a time (a writing style), and keeps the undo steps: the text that they fit comes back later.
+    func display(_ text: NSAttributedString) {
+        let t = NSMutableAttributedString(attributedString: text)
+        applyBase(t)
+        ownEdit = true
+        store.setAttributedString(t)
+        ownEdit = false
+        sanitizeTyping()
+        paint()
+    }
+
     /// A new base look (font or size): the text keeps its marks.
     func restyle(_ newBase: [NSAttributedString.Key: Any]) {
         base = newBase

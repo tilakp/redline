@@ -16,6 +16,8 @@ extension AppController {
         v.onStop = { [weak self] in self?.stopClaude(nil) }
         v.onClearSelection = { [weak self] in self?.askSel = ""; self?.chatView.setSelection(""); self?.window.makeFirstResponder(self?.chatView.input) }
         v.onLink = { [weak self] l in self?.chatLink(l) }
+        v.onAddRule = { [weak self] r in self?.addRule(r) }
+        v.onSkipRule = { [weak self] r in self?.dropRule(r) }
         v.onEscape = { [weak self] in self.map { $0.window.makeFirstResponder($0.editor) } }
         // the height of the request box: drag the line above it; a double-click brings back the default
         v.input.minHeight = CGFloat(defaults.double(forKey: "ask"))
@@ -56,10 +58,10 @@ extension AppController {
 
     func renderChat() {
         guard chatView != nil else { return }
-        chatView.render(chat, working: asking, font: sideFont)
+        chatView.render(chat, rules: learn.rules, working: asking, font: sideFont)
         chatView.input.use(sideFont)
         chatView.setSelection(askSel)
-        askButton.title = asking ? "Stop Claude" : "Ask Claude"
+        askButton.title = asking ? "Stop Claude" : "Ask Claude" + (learn.rules.isEmpty ? "" : " (\(learn.rules.count))")
         askButton.contentTintColor = asking ? Look.accent : Look.dim
     }
 
@@ -83,7 +85,7 @@ extension AppController {
     @objc func newChat(_ sender: Any?) {
         guard !asking else { return say("Claude is still working. Press ⌘. to stop.") }
         let no = chat.rejected
-        chat = Chat(session: "", msgs: [], why: chat.why)
+        chat = Chat(session: "", msgs: [], why: chat.why, reader: chat.reader)
         saveChat()
         if !no.isEmpty { noteRejected(chatNote(""), no) }  // the new chat still knows what you rejected in this file
         renderChat()
@@ -214,17 +216,26 @@ extension AppController {
         asking = false
         if mode == .write { editor.isEditable = true }
         renderChat()
-        if let u = pendingOpen {
-            pendingOpen = nil
-            DispatchQueue.main.async { self.open(u) }  // after the result is in the file and the chat
-        }
+        openPending()
+    }
+
+    /// The file that you opened while Claude or a model worked: it opens after the result is in the file and the chat.
+    func openPending() {
+        guard let u = pendingOpen else { return }
+        pendingOpen = nil
+        DispatchQueue.main.async { self.open(u) }
     }
 
     /// ⌘. stops Ask Claude (and later the AI suggestions and the voice).
     @objc func stopClaude(_ sender: Any?) {
-        guard asking, let p = claudeProcess else { return }
-        stopping = true
-        p.terminate()
+        if asking, let p = claudeProcess {
+            stopping = true
+            p.terminate()
+        }
+        if aiBusy {
+            aiStopped = true
+            aiRun?.stop()
+        }
     }
 
     // MARK: notes and links
@@ -269,6 +280,10 @@ extension AppController {
     func noteDecision(_ list: [Chat.Edit], accept: Bool, all: Bool = false) {
         guard url != nil, !list.isEmpty else { return }
         func rest(_ a: [Chat.Edit]) -> [Chat.Edit] { a.filter { x in !list.contains(x) } }
+        if accept || !all {  // the style sheet learns from changes that you reject one at a time
+            learn.no = accept ? rest(learn.no) : learn.no + list
+            learn.save()
+        }
         var m: Int? = chat.msgs.indices.last
         if let i = m, chat.msgs[i].no == nil || chat.msgs[i].sent == true || (!accept && (chat.msgs[i].all ?? false) != all) { m = nil }
         if accept {
@@ -292,15 +307,6 @@ extension AppController {
         renderChat()
     }
 
-    // MARK: the style sheet
-
-    /// The user's rules for all drafts (style-sheet.md in the drafts folder), at the end of the system prompt.
-    func sheetRules() -> String {
-        guard let folder = defaults.string(forKey: "draftsFolder"),
-              let raw = try? String(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("style-sheet.md"), encoding: .utf8) else { return "" }
-        let s = Format.plain(Format.splitLog(raw).body).trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.isEmpty ? "" : "\n\nThe user's style sheet for all drafts. Follow it in every edit, unless the user asks for something else:\n\(s)"
-    }
 }
 
 extension String {

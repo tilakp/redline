@@ -21,6 +21,8 @@ struct Chat: Codable {
     var session = ""
     var msgs: [Message] = []
     var why: [String: String]?      // the reason of each change from Claude ("" if there is none), by its old and new words
+    var reader: Reader?             // the last reader check: who reads the text, and what you want from this person
+    struct Reader: Codable { var who = "", goal = "" }
 
     static func load(_ url: URL) -> Chat {
         (try? Data(contentsOf: Store.file("chats", url, "json"))).flatMap { try? JSONDecoder().decode(Chat.self, from: $0) } ?? Chat()
@@ -99,6 +101,15 @@ enum Ask {
         let part = (s as NSString).substring(with: NSRange(location: start, length: end + 1 - start))
         guard let a = (try? JSONSerialization.jsonObject(with: Data(part.utf8))) as? [[String: Any]] else { return nil }
         return a.map { $0.compactMapValues { $0 as? String } }
+    }
+
+    /// The last JSON list of strings in a reply.
+    static func lastStrings(_ s: String) -> [String]? {
+        let ns = ("\n" + s) as NSString
+        let start = ns.range(of: "\n[", options: .backwards).location, end = (s as NSString).range(of: "]", options: .backwards).location
+        guard start != NSNotFound, end != NSNotFound, end + 1 > start else { return nil }
+        let part = (s as NSString).substring(with: NSRange(location: start, length: end + 1 - start))
+        return ((try? JSONSerialization.jsonObject(with: Data(part.utf8))) as? [Any])?.compactMap { $0 as? String }
     }
 
     /// A change with a few words around it: a comma on its own says nothing.

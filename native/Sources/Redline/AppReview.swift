@@ -17,6 +17,8 @@ extension AppController {
     func enterWrite(_ text: String, caret: Int? = nil) {
         let y = scroll.contentView.bounds.origin.y
         mode = .write
+        rewrite = nil
+        rewriteBar.isHidden = true
         review = nil
         hidePopup()
         (editor.layoutManager as? PageLayoutManager)?.active = nil
@@ -45,6 +47,8 @@ extension AppController {
         let y = scroll.contentView.bounds.origin.y
         if mode == .write { keepReply() }
         mode = .review
+        rewrite = nil
+        rewriteBar.isHidden = true
         let r = ReviewController(baseline: base, current: current)
         review = r
         noteClaudeComments(base, current)
@@ -84,6 +88,7 @@ extension AppController {
         }
         noteDecision(rejected, accept: false, all: all == .reject && r.changeCount > 1)
         enterWrite(result, caret: defaults.integer(forKey: "place:" + url.path))
+        learnRules()
         if let (quote, text) = pendingReply {
             pendingReply = nil
             editor.addNote(quote, text)
@@ -178,14 +183,15 @@ extension AppController {
         popupFor = .tracked(range.location)
         popup.onAccept = { [weak self] in self?.decideTracked(range, true) }
         popup.onReject = { [weak self] in self?.decideTracked(range, false) }
-        popup.set(why: nil, font: sideFont.withSize(13), decision: nil)
+        let part = editor.store.attributedSubstring(from: range)  // a change from Claude has its reason
+        popup.set(why: chat.why(Format.originalText(part), Format.finalText(part)), font: sideFont.withSize(13), decision: nil)
         place(popup, over: range)
     }
 
     private func decideTracked(_ range: NSRange, _ accept: Bool) {
         hidePopup()
         guard NSMaxRange(range) <= editor.store.length, Tracking.change(at: range.location, in: editor.store) == range else { return }
-        _ = editor.decide([range], accept: accept)
+        _ = decideChanges([range], accept: accept)
     }
 
     /// After a decision the change has other words: the box moves with them, or goes if no words are left.

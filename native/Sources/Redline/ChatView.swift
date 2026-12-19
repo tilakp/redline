@@ -16,6 +16,8 @@ final class ChatView: NSView {
     var onClearSelection: () -> Void = {}
     var onLink: (Chat.Link) -> Void = { _ in }
     var onEscape: () -> Void = {}
+    var onAddRule: (String) -> Void = { _ in }
+    var onSkipRule: (String) -> Void = { _ in }
     private var shown = 0  // messages on the list: with a new one, the list goes to its end
 
     override init(frame: NSRect) {
@@ -63,8 +65,9 @@ final class ChatView: NSView {
     }
 
     /// Draws the chat again. Without a new message, the list stays where you read.
-    func render(_ chat: Chat, working: Bool, font: NSFont) {
+    func render(_ chat: Chat, rules: [String], working: Bool, font: NSFont) {
         var views: [NSView] = chat.msgs.map { message($0, font) }
+        if !rules.isEmpty { views.append(pad(ruleBox(rules, font))) }
         if working {
             let stop = Sidebar.smallButton("Stop", self, #selector(stop), tip: "Stop Claude (⌘.)")
             let row = NSStackView(views: [Label("Claude is working…", lines: 1), stop])
@@ -102,6 +105,27 @@ final class ChatView: NSView {
         return box
     }
 
+    /// Rules that Claude suggests for all drafts, from the changes that you rejected: you add or skip each one.
+    private func ruleBox(_ rules: [String], _ font: NSFont) -> NSView {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        stack.addArrangedSubview(Label("New rule\(rules.count == 1 ? "" : "s") for all drafts?", lines: 1))
+        for rule in rules {
+            let l = Label(rule, font: font, color: Look.text)
+            stack.addArrangedSubview(l)
+            l.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            let add = RuleButton("Add", rule) { [weak self] in self?.onAddRule($0) }, skip = RuleButton("Skip", rule) { [weak self] in self?.onSkipRule($0) }
+            add.contentTintColor = Look.accent
+            let row = NSStackView(views: [add, skip])
+            row.spacing = 10
+            stack.addArrangedSubview(row)
+            stack.setCustomSpacing(10, after: row)
+        }
+        return Bubble(stack, back: nil)
+    }
+
     private func message(_ m: Chat.Message, _ font: NSFont) -> NSView {
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -115,7 +139,9 @@ final class ChatView: NSView {
                 q.back = Look.highlight
                 add(q)
             }
-            add(Bubble(Look.markdown(m.text, font: font)))
+            let l = Label("")
+            l.attributedStringValue = Look.markdown(m.text, font: font)
+            add(Bubble(l))
         case "claude":
             let l = Label("", font: font, color: Look.text)
             l.attributedStringValue = Look.markdown(m.text, font: font)
@@ -133,12 +159,27 @@ final class ChatView: NSView {
     }
 }
 
-/// Your request in the chat: in a box with round corners.
+/// A button for one rule: Add or Skip.
+final class RuleButton: NSButton {
+    private var act: () -> Void = {}
+    convenience init(_ title: String, _ rule: String, _ act: @escaping (String) -> Void) {
+        self.init(title: title, target: nil, action: nil)
+        isBordered = false
+        font = .systemFont(ofSize: 12)
+        contentTintColor = Look.dim
+        self.act = { act(rule) }
+        target = self
+        action = #selector(clicked)
+    }
+    @objc private func clicked() { act() }
+}
+
+/// Your request in the chat, or the rules for all drafts: in a box with round corners.
 final class Bubble: FlippedView {
-    init(_ text: NSAttributedString) {
+    private let back: NSColor?
+    init(_ l: NSView, back: NSColor? = Look.note) {
+        self.back = back
         super.init(frame: .zero)
-        let l = Label("")
-        l.attributedStringValue = text
         l.translatesAutoresizingMaskIntoConstraints = false
         addSubview(l)
         NSLayoutConstraint.activate([
@@ -152,8 +193,7 @@ final class Bubble: FlippedView {
 
     override func draw(_ dirty: NSRect) {
         let p = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        Look.note.setFill()
-        p.fill()
+        if let back { back.setFill(); p.fill() }
         Look.line.setStroke()
         p.stroke()
     }

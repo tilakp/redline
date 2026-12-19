@@ -9,6 +9,7 @@ extension NSAttributedString.Key {
     static let reviewHL = NSAttributedString.Key("redline.reviewHL")
     static let reviewPin = NSAttributedString.Key("redline.reviewPin")
     static let reviewDecided = NSAttributedString.Key("redline.reviewDecided")
+    static let outside = NSAttributedString.Key("redline.outside")      // the text around a writing style: dim
 }
 
 enum Review {

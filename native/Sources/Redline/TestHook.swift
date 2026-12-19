@@ -87,9 +87,17 @@ final class TestHook {
                 }
                 return nil
             }
-            if let item = find(NSApp.mainMenu), let action = item.action {
-                if !editor.tryToPerform(action, with: item) { log += "no one did: \(arg)\n" }
-            } else { log += "no menu item for: \(arg)\n" }
+            // as macOS does: the first in the chain that does the command must say that the item is on
+            guard let item = find(NSApp.mainMenu), let action = item.action else { log += "no menu item for: \(arg)\n"; break }
+            var r: NSResponder? = (app.window.firstResponder as? NSView).map { _ in app.window.firstResponder } ?? editor
+            var target: AnyObject?
+            while let x = r, target == nil { if x.responds(to: action) { target = x }; r = x.nextResponder }
+            for x in [app.window.delegate as AnyObject?, NSApp, NSApp.delegate as AnyObject?] where target == nil {
+                if let x, x.responds(to: action) { target = x }
+            }
+            guard let target else { log += "no one did: \(arg)\n"; break }
+            let on = (target as? NSMenuItemValidation)?.validateMenuItem(item) ?? (target as? NSUserInterfaceValidations)?.validateUserInterfaceItem(item) ?? true
+            if on { NSApp.sendAction(action, to: target, from: item) } else { log += "off in the menu: \(arg)\n" }
         case "select", "caret":
             let r = (editor.string as NSString).range(of: arg)
             if r.location == NSNotFound { log += "not found: \(arg)\n" }
@@ -102,8 +110,8 @@ final class TestHook {
         case "file":
             let text = app.url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "(none)"
             log += "\(arg): " + text.debugDescription + "\n"
-        case "shot":
-            guard let view = app.window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { break }
+        case "shot", "sheetshot":  // the window, or the dialog on it
+            guard let view = cmd == "shot" ? app.window.contentView : app.window.attachedSheet?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { break }
             view.cacheDisplay(in: view.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: arg))
         case "undoinfo":
@@ -154,7 +162,7 @@ final class TestHook {
             func buttons(_ v: NSView) -> [NSButton] {
                 (v.isHidden ? [] : [v as? NSButton].compactMap { $0 }.filter { $0.title == title }) + (v.isHidden ? [] : v.subviews.flatMap(buttons))
             }
-            let all = buttons(app.window.contentView!)
+            let all = (app.window.attachedSheet?.contentView.map(buttons) ?? []) + buttons(app.window.contentView!)
             if let b = all.dropFirst((n ?? 1) - 1).first { b.performClick(nil) } else { log += "no button: \(title)\n" }
         case "sidebar":  // the text of the side bar list
             func texts(_ v: NSView) -> [String] {
@@ -173,6 +181,7 @@ final class TestHook {
             if cmd == "hover" { app.hoveredText(r.location) } else { app.clickedText(r.location) }
         case "state":  // the mode, the words of the top bars and of the banner
             let bars = [app.reviewBar.isHidden ? nil : app.reviewCount.stringValue, app.changeBar.isHidden ? nil : "tracked bar",
+                        app.rewriteBar.isHidden ? nil : "rewrite: \(app.rewriteTitle.stringValue) \(app.rewriteFacts.stringValue)",
                         app.banner.isHidden ? nil : "banner: " + app.banner.message, app.popup.isHidden ? nil : "popup" + (app.popup.reason.isEmpty ? "" : ": " + app.popup.reason)].compactMap { $0 }
             log += "\(arg): \(app.mode) | " + bars.joined(separator: " | ") + "\n"
         case "text":  // the text of the editor as it is on the screen (in a review: old and new words)
@@ -187,6 +196,31 @@ final class TestHook {
         case "link":  // link <n>: a click on the link of the n-th chat message (from 0)
             if let i = Int(arg), i < app.chat.msgs.count, let l = app.chat.msgs[i].link { app.chatLink(l) } else { log += "no link: \(arg)\n" }
             log += "link \(arg): tab \(app.sidebar.tab), \(app.activeThread.map { "active: " + $0.comments.joined(separator: " / ") } ?? "no active comment")\n"
+        case "pick":  // pick <title>: a click on the row of the open picker
+            guard let p = app.picker, let i = p.shown.firstIndex(where: { $0.title == arg }) else { log += "no row: \(arg)\n"; break }
+            p.pick(i)
+        case "field":  // field <n> <text>: the text of the n-th field of the open dialog (from 1)
+            let words = arg.split(separator: " ", maxSplits: 1).map(String.init)
+            func fields(_ v: NSView) -> [NSTextField] { ([v as? NSTextField].compactMap { $0 }.filter(\.isEditable)) + v.subviews.flatMap(fields) }
+            if let sheet = app.window.attachedSheet?.contentView, let n = Int(words[0]), n <= fields(sheet).count {
+                fields(sheet)[n - 1].stringValue = words.count > 1 ? words[1] : ""
+            } else { log += "no field: \(arg)\n" }
+        case "dialog":  // the words of the open dialog
+            func words(_ v: NSView) -> [String] {
+                if v.isHidden { return [] }
+                if let b = v as? NSButton { return ["[\(b.title)\(b.state == .on && b.title != "" ? " ●" : "")]"] }
+                if let t = v as? NSTextField { return t.stringValue.isEmpty ? [] : [t.stringValue] }
+                if let p = v as? NSPopUpButton { return ["<\(p.titleOfSelectedItem ?? "")>"] }
+                return v.subviews.flatMap(words)
+            }
+            log += "\(arg): " + (app.window.attachedSheet?.contentView.map(words)?.joined(separator: " | ") ?? "no dialog") + "\n"
+        case "rules":  // the rules that wait, and the number of rejected changes to learn from
+            log += "\(arg): \(app.learn.rules) | \(app.learn.no.count) to learn\n"
+        case "pref":  // pref <key> <value>: a setting of the test run
+            let words = arg.split(separator: " ", maxSplits: 1).map(String.init)
+            app.defaults.set(words.count > 1 ? words[1] : "", forKey: words[0])
+        case "action":  // action <selector:>: a menu command, as from the menu
+            if !NSApp.sendAction(NSSelectorFromString(arg), to: nil, from: nil) { log += "no action: \(arg)\n" }
         case "quit": steps = []
         default: log += "unknown step: \(line)\n"
         }
@@ -223,6 +257,6 @@ final class TestHook {
     }
 
     private func key(_ chars: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags = []) {
-        app.window.sendEvent(event(chars, code, mods))
+        (app.window.attachedSheet ?? app.window).sendEvent(event(chars, code, mods))
     }
 }
