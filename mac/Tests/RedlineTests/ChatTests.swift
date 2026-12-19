@@ -4,6 +4,49 @@ import Testing
 
 /// The chat with Claude gives the same results as the web editor (the values come from its functions in Node).
 @Suite struct ChatTests {
+    @Test func theResultIsTheLastResultLineOfTheStream() {
+        let stream = """
+        {"type":"system","subtype":"init","session_id":"s1"}
+        {"type":"assistant","message":{"content":[{"type":"text","text":"Reading."}]}}
+        {"type":"result","is_error":false,"session_id":"s1","result":"Done."}
+
+        """
+        #expect(AppController.result(stream)?["result"] as? String == "Done.")
+        #expect(AppController.result(#"{"type":"result","result":"One line"}"#)?["result"] as? String == "One line")
+        #expect(AppController.result("Error: usage limit") == nil)
+    }
+
+    @Test func eachToolCallInWords() {
+        #expect(AppController.step("Read", ["file_path": "/a/b/q3 update.md"]) == "Reading q3 update.md")
+        // only the words that change, as they read: no comment markup
+        #expect(AppController.step("Edit", ["old_string": "Spending in Q3 is {==growing fast==}{>>Claude, give a number here.<<} and we",
+                                            "new_string": "Spending in Q3 is 12% higher than in Q2 and we"]) == "Editing: “growing fast” → “12% higher than in Q2”")
+        #expect(AppController.step("Edit", ["old_string": "is fast, and we", "new_string": "is fast and we"]) == "Editing: “fast,” → “fast”")
+        #expect(AppController.step("Edit", ["old_string": "It is really big.", "new_string": "It is big."]) == "Removing “really”")
+        #expect(AppController.step("Edit", ["old_string": "It is big.", "new_string": "It is very big."]) == "Adding “very”")
+        #expect(AppController.step("Edit", ["old_string": "in {==spring==}{>>Which month?<<} we",
+                                            "new_string": "in {==spring==}{>>Which month?<<}{>>Claude: April or May?<<} we"]) == "Replying: “April or May?”")
+        #expect(AppController.step("Edit", ["old_string": "in {==spring==}{>>Which month?<<} we", "new_string": "in spring we"]) == "Editing the file")
+        // the change of words and the line for the log in one edit: the words count
+        #expect(AppController.step("Edit", ["old_string": "meets {==in spring==}{>>Claude, change this to in April.<<} to plan.\n",
+                                            "new_string": "meets in April to plan.\n\n<!-- resolved-comments\n{\"quote\":\"in spring\"}\n-->\n"])
+                == "Editing: “spring” → “April”")
+        #expect(AppController.step("Edit", ["old_string": "Sam\n", "new_string": "Sam\n\n<!-- resolved-comments\n{\"quote\":\"x\",\"by\":\"Claude\"}\n-->\n"])
+                == "Logging the resolved comment")
+        #expect(AppController.step("MultiEdit", ["file_path": "/a/b.md", "edits": [1, 2]]) == "Editing b.md: 2 changes")
+        #expect(AppController.step("Bash", [:]) == "Using Bash")
+    }
+
+    @Test func linesComeWhileTheProgramRuns() async {
+        let lines = await withCheckedContinuation { (done: CheckedContinuation<([String], String), Never>) in
+            var got: [String] = []
+            Run.process(["/bin/sh", "-c", "echo one; sleep 0.2; echo two; printf end"], in: URL(fileURLWithPath: "/tmp"),
+                        line: { got.append($0) }) { r in done.resume(returning: (got, (try? r.get()) ?? "")) }
+        }
+        #expect(lines.0 == ["one", "two"])  // only full lines; all of the output goes to done
+        #expect(lines.1 == "one\ntwo\nend")
+    }
+
     @Test func theLastListOfTheReplyCounts() {
         #expect(Ask.lastList("Done.\n[{\"new\":\"a\"}]\nWait, a fix:\n[{\"new\":\"b\",\"why\":\"c\"}]") == [["new": "b", "why": "c"]])
         #expect(Ask.lastList("No list here") == nil)

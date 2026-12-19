@@ -19,6 +19,8 @@ final class ChatView: NSView {
     var onAddRule: (String) -> Void = { _ in }
     var onSkipRule: (String) -> Void = { _ in }
     private var shown = 0  // messages on the list: with a new one, the list goes to its end
+    private var progress: (label: Label, lines: NSStackView)?  // while Claude works: the time, and what it does
+    private var shownSteps = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -65,14 +67,27 @@ final class ChatView: NSView {
     }
 
     /// Draws the chat again. Without a new message, the list stays where you read.
-    func render(_ chat: Chat, rules: [String], working: Bool, font: NSFont) {
+    func render(_ chat: Chat, rules: [String], working: Bool, steps: [String], seconds: Int, font: NSFont) {
         var views: [NSView] = chat.msgs.map { message($0, font) }
         if !rules.isEmpty { views.append(pad(ruleBox(rules, font))) }
+        progress = nil
         if working {
             let stop = Sidebar.smallButton("Stop", self, #selector(stop), tip: "Stop Claude (⌘.)")
-            let row = NSStackView(views: [Label("Claude is working…", lines: 1), stop])
+            let label = Label(Self.working(seconds), lines: 1)
+            let row = NSStackView(views: [label, stop])
             row.spacing = 6
-            views.append(pad(row))
+            let lines = NSStackView()
+            lines.orientation = .vertical
+            lines.alignment = .leading
+            lines.spacing = 2
+            let box = NSStackView(views: [row, lines])
+            box.orientation = .vertical
+            box.alignment = .leading
+            box.spacing = 4
+            lines.widthAnchor.constraint(equalTo: box.widthAnchor).isActive = true
+            progress = (label, lines)
+            fill(lines, steps)
+            views.append(pad(box))
         }
         if views.isEmpty {
             views.append(pad(Label("Ask Claude to edit this file, then follow up: Claude remembers the chat. Selected text goes with your request. You review each edit.")))
@@ -84,6 +99,29 @@ final class ChatView: NSView {
     }
 
     @objc private func stop() { onStop() }
+
+    /// While Claude works: the seconds, and its steps so far (the last 8), each on one line.
+    func setProgress(_ steps: [String], seconds: Int) {
+        guard let (label, lines) = progress else { return }
+        label.stringValue = Self.working(seconds)
+        guard steps.count != shownSteps else { return }
+        let doc = list.documentView?.frame.height ?? 0, seen = list.contentView.bounds
+        let atEnd = seen.maxY >= doc - 40  // you did not scroll up to read
+        fill(lines, steps)
+        if atEnd { scrollToEnd() }
+    }
+
+    private func fill(_ lines: NSStackView, _ steps: [String]) {
+        lines.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for s in steps.suffix(8) {
+            let l = Label(s, lines: s.hasPrefix("“") ? 3 : 1)  // Claude's words may take three lines; a tool call one
+            lines.addArrangedSubview(l)
+            l.widthAnchor.constraint(lessThanOrEqualTo: lines.widthAnchor).isActive = true
+        }
+        shownSteps = steps.count
+    }
+
+    private static func working(_ seconds: Int) -> String { seconds < 1 ? "Claude is working…" : "Claude is working… \(seconds) s" }
 
     func scrollToEnd() {
         list.layoutSubtreeIfNeeded()

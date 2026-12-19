@@ -231,7 +231,7 @@ final class TestHook {
                     + (m.ctx.map { " {\($0.debugDescription)}" } ?? "") + (m.sent == true ? " (sent)" : "")
             }
             log += "\(arg): session \(app.chat.session.isEmpty ? "none" : app.chat.session)\(app.asking ? ", working" : "") | "
-                + m.joined(separator: " | ") + "\n"
+                + m.joined(separator: " | ") + (app.asking && !app.askSteps.isEmpty ? " | steps: " + app.askSteps.joined(separator: "; ") : "") + "\n"
         case "link":  // link <n>: a click on the link of the n-th chat message (from 0)
             if let i = Int(arg), i < app.chat.msgs.count, let l = app.chat.msgs[i].link { app.chatLink(l) } else { log += "no link: \(arg)\n" }
             log += "link \(arg): tab \(app.sidebar.tab), \(app.activeThread.map { "active: " + $0.comments.joined(separator: " / ") } ?? "no active comment")\n"

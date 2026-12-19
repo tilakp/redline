@@ -60,6 +60,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var asking = false { didSet { if asking { setPreview(false) } } }
     var stopping = false
     var claudeProcess: Process?
+    var askSteps: [String] = []     // what Claude did so far in this request, for the chat while it works
+    var askStarted = Date()
+    var askTimer: Timer?            // the seconds in the chat while Claude works
     var pendingOpen: URL?           // a file to open when Claude is done
     var askButton: NSButton!
     var resolvedItems: [String: ItemView] = [:]

@@ -58,7 +58,7 @@ extension AppController {
 
     func renderChat() {
         guard chatView != nil else { return }
-        chatView.render(chat, rules: learn.rules, working: asking, font: sideFont)
+        chatView.render(chat, rules: learn.rules, working: asking, steps: askSteps, seconds: Int(Date().timeIntervalSince(askStarted)), font: sideFont)
         chatView.input.use(sideFont)
         chatView.setSelection(askSel)
         askButton.title = asking ? "Stop Claude" : "Ask Claude" + (learn.rules.isEmpty ? "" : " (\(learn.rules.count))")
@@ -114,6 +114,7 @@ extension AppController {
     func askComment(_ thread: CommentThread) {
         if asking || busy { return say("Claude is still working. Press ⌘. to stop.") }
         guard let a = editor.anchors().first(where: { $0.thread === thread }) else { return }
+        showSidebar(.claude)  // your request, what Claude does and its answer show there
         let isClaude = { (c: String) in c.range(of: "^claude:", options: [.regularExpression, .caseInsensitive]) != nil }
         let last = thread.comments.last { !isClaude($0) }
             ?? (thread.comments.last ?? "").replacingOccurrences(of: #"^claude:\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
@@ -141,6 +142,10 @@ extension AppController {
         asking = true
         stopping = false
         editor.isEditable = false
+        askSteps = []
+        askStarted = Date()
+        askTimer?.invalidate()
+        askTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.showSteps() }
         renderChat()
         say("Claude is working… (⌘. to stop)")
         let system = Ask.rules + "\nToday is \(Format.today())." + sheetRules()
@@ -153,21 +158,21 @@ extension AppController {
 
     private func runClaude(_ prompt: String, system: String, instruction: String, url: URL, retried: Bool) {
         let dir = url.deletingLastPathComponent()
-        var args = Run.claude + ["-p", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Edit", "--output-format", "json",
-                                 "--append-system-prompt", system]
+        var args = Run.claude + ["-p", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Edit", "--output-format", "stream-json",
+                                 "--verbose", "--append-system-prompt", system]
         if !chat.session.isEmpty { args += ["--resume", chat.session] }
-        claudeProcess = Run.process(args, in: dir, input: prompt) { [weak self] r in
+        claudeProcess = Run.process(args, in: dir, input: prompt, line: { [weak self] in self?.claudeStep($0) }) { [weak self] r in
             guard let self else { return }
             self.claudeProcess = nil
             let json: [String: Any]?
             switch r {
-            case .success(let s): json = Self.parse(s)
-            case .failure(let e): json = Self.parse(e.message)
-                if json == nil { return self.askFailed(e.message) }
+            case .success(let s): json = Self.result(s)
+            case .failure(let e): json = Self.result(e.message)
+                if json == nil { return self.askFailed(e.message.hasPrefix("{") ? "no reply" : e.message) }
             }
             guard let json else { return self.askFailed("no reply") }
             if json["is_error"] as? Bool == true {
-                let msg = json["result"] as? String ?? json["subtype"] as? String ?? "failed"
+                let msg = json["result"] as? String ?? (json["errors"] as? [String])?.joined(separator: " ") ?? json["subtype"] as? String ?? "failed"
                 // the saved session is gone (for example, Claude Code cleaned it up): start a new one
                 if !retried, !self.chat.session.isEmpty, !self.stopping, msg.range(of: "no conversation found", options: .caseInsensitive) != nil {
                     self.chat.session = ""
@@ -182,6 +187,63 @@ extension AppController {
     static func parse(_ s: String) -> [String: Any]? {
         (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any]
     }
+
+    /// The result in Claude's stream of JSON lines: the last line of type "result".
+    static func result(_ s: String) -> [String: Any]? {
+        s.split(separator: "\n").reversed().lazy.compactMap { parse(String($0)) }.first { $0["type"] as? String == "result" }
+    }
+
+    /// A line of Claude's stream: what Claude does now (it reads or edits the file, or says something), for the chat.
+    func claudeStep(_ line: String) {
+        guard asking, let e = Self.parse(line), e["type"] as? String == "assistant",
+              let content = (e["message"] as? [String: Any])?["content"] as? [[String: Any]] else { return }
+        for c in content {
+            if c["type"] as? String == "text", let all = c["text"] as? String {
+                let t = all.components(separatedBy: "CHANGES:")[0].trimmingCharacters(in: .whitespacesAndNewlines)  // the list is for the app
+                if !t.isEmpty { askSteps.append("“" + Ask.short(t, 240) + "”") }
+            } else if c["type"] as? String == "tool_use" {
+                askSteps.append(Self.step(c["name"] as? String ?? "", c["input"] as? [String: Any] ?? [:]))
+            }
+        }
+        showSteps()
+    }
+
+    /// A tool call in words: "Reading draft.md", "Editing: “old” → “new”" (only the words that change, as they read).
+    static func step(_ tool: String, _ input: [String: Any]) -> String {
+        let file = (input["file_path"] as? String).map { ($0 as NSString).lastPathComponent } ?? "the file"
+        switch tool {
+        case "Read": return "Reading \(file)"
+        case "Edit":
+            guard let o = input["old_string"] as? String, let n = input["new_string"] as? String else { return "Editing \(file)" }
+            let text = { (s: String) in Format.plain(logLines.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: (s as NSString).length), withTemplate: "")) }
+            let (was, now) = changedWords(text(o), text(n)), a = Ask.short(was, 40), b = Ask.short(now, 40)
+            if a != b { return a.isEmpty ? "Adding “\(b)”" : b.isEmpty ? "Removing “\(a)”" : "Editing: “\(a)” → “\(b)”" }
+            // the words stay: a reply, a line for the resolved log, or comment marks
+            let had = Set(Ask.claudeComments(o).map(\.1))
+            if let r = Ask.claudeComments(n).map(\.1).last(where: { !had.contains($0) }) {
+                return "Replying: “\(Ask.short(r.replacingOccurrences(of: #"^claude:\s*"#, with: "", options: [.regularExpression, .caseInsensitive]), 60))”"
+            }
+            let log = #"{"quote":"#
+            return n.components(separatedBy: log).count > o.components(separatedBy: log).count ? "Logging the resolved comment" : "Editing \(file)"
+        case "MultiEdit": return "Editing \(file): \((input["edits"] as? [Any])?.count ?? 0) changes"
+        case "Write": return "Writing \(file)"
+        default: return "Using \(tool)"
+        }
+    }
+
+    /// The words that differ: the words at the start and the end that the two texts share are left out.
+    private static func changedWords(_ a: String, _ b: String) -> (String, String) {
+        let words = { (t: String) in word.matches(in: t, range: NSRange(location: 0, length: (t as NSString).length)).map { (t as NSString).substring(with: $0.range) } }
+        let x = words(a), y = words(b)
+        var s = 0, e = 0
+        while s < x.count, s < y.count, x[s] == y[s] { s += 1 }
+        while e < x.count - s, e < y.count - s, x[x.count - 1 - e] == y[y.count - 1 - e] { e += 1 }
+        return (x[s..<(x.count - e)].joined(), y[s..<(y.count - e)].joined())
+    }
+    private static let word = try! NSRegularExpression(pattern: #"\s*\S+"#)
+    private static let logLines = try! NSRegularExpression(pattern: #"^[ \t]*(?:<!-- resolved-comments|\{"quote":.*|-->)[ \t]*$\n?"#, options: .anchorsMatchLines)
+
+    func showSteps() { chatView?.setProgress(askSteps, seconds: Int(Date().timeIntervalSince(askStarted))) }
 
     private func claudeDone(_ res: [String: Any], instruction: String, url: URL) {
         chat.session = res["session_id"] as? String ?? chat.session
@@ -214,6 +276,8 @@ extension AppController {
 
     private func askEnded() {
         asking = false
+        askTimer?.invalidate()
+        askTimer = nil
         if mode == .write { editor.isEditable = true }
         renderChat()
         openPending()

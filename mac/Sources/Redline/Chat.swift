@@ -151,8 +151,10 @@ enum Run {
     /// The claude command; tests give a script of their own (REDLINE_CLAUDE).
     static var claude: [String] { ProcessInfo.processInfo.environment["REDLINE_CLAUDE"].map { [$0] } ?? ["/usr/bin/env", "claude"] }
 
+    /// `line`, if given, gets each line of the output on the main thread as the program prints it (before `done`).
     @discardableResult
-    static func process(_ command: [String], in dir: URL, input: String? = nil, done: @escaping (Result<String, RunError>) -> Void) -> Process {
+    static func process(_ command: [String], in dir: URL, input: String? = nil, line: ((String) -> Void)? = nil,
+                        done: @escaping (Result<String, RunError>) -> Void) -> Process {
         let p = Process(), out = Pipe(), err = Pipe(), inp = Pipe()
         p.executableURL = URL(fileURLWithPath: command[0])
         p.arguments = Array(command.dropFirst())
@@ -174,7 +176,21 @@ enum Run {
             let group = DispatchGroup()
             group.enter()
             DispatchQueue.global().async { e = err.fileHandleForReading.readDataToEndOfFile(); group.leave() }
-            let o = out.fileHandleForReading.readDataToEndOfFile()
+            var o = Data()
+            if let line {
+                var rest = Data()
+                while case let chunk = out.fileHandleForReading.availableData, !chunk.isEmpty {  // empty: the end
+                    o.append(chunk)
+                    rest.append(chunk)
+                    while let nl = rest.firstIndex(of: 10) {
+                        let l = String(decoding: rest[..<nl], as: UTF8.self)
+                        rest = Data(rest[(nl + 1)...])
+                        DispatchQueue.main.async { line(l) }
+                    }
+                }
+            } else {
+                o = out.fileHandleForReading.readDataToEndOfFile()
+            }
             group.wait()
             p.waitUntilExit()
             let signal = p.terminationReason == .uncaughtSignal, ok = !signal && p.terminationStatus == 0
