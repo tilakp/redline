@@ -28,6 +28,17 @@ private func focus(_ marked: String, _ mode: FocusMode = .sentence) -> String? {
         #expect(focus("Bring tools, e.g. a |saw. Done.") == "Bring tools, e.g. a saw. ")
     }
 
+    @Test func aSentenceNeverEndsInsideALink() {
+        // the sentence finder of macOS ends a sentence at the "?" of a web address, at a "!" in a link's words, and after "[Dr."
+        let link = "[Alan Ritchson](https://movieweb.com/person/alan-ritchson/?utm_source=syndication)"
+        #expect(focus("[Alan Ri|tchson](https://movieweb.com/person/alan-ritchson/?utm_source=syndication) has had a major come-up. The series ran.")
+                == link + " has had a major come-up. ")
+        #expect(focus("Read [this!](https://a.b/c?d=e.f) |now. Next one.") == "Read [this!](https://a.b/c?d=e.f) now. ")
+        #expect(focus("Ask [Dr. Lee](mailto:lee@example.com) |first. Then me.") == "Ask [Dr. Lee](mailto:lee@example.com) first. ")
+        #expect(focus("The video is at https://youtu.be/watch?v=abc |now. Watch it.") == "The video is at https://youtu.be/watch?v=abc now. ")
+        #expect(focus("We met. [Notes](https://x.com/n?a=1). |See them.") == "See them.")
+    }
+
     @Test func deletedTextIsNotPartOfTheSentences() {
         // the full stop in the deleted text does not end a sentence
         #expect(focus("We ship{--. Soon--} |now. Next.") == "We ship{--. Soon--} now. ")

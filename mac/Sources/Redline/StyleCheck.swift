@@ -105,9 +105,14 @@ enum StyleCheck {
             let ns = line as NSString
             if line.range(of: #"^\s*```"#, options: .regularExpression) != nil { code.toggle() }
             if !code && !line.hasPrefix("|") {
+                let links = EditorView.links(in: ns)
+                var from: Int?  // the start of a sentence that goes on after a link
                 for m in sentence.matches(in: line, range: NSRange(location: 0, length: ns.length)) where m.range.length > 0 {
-                    let n = word.numberOfMatches(in: line, range: m.range)
-                    if n > longMax { out.append((NSRange(location: at + m.range.location, length: m.range.length), n)) }
+                    let r = NSRange(location: from ?? m.range.location, length: NSMaxRange(m.range) - (from ?? m.range.location))
+                    if EditorView.insideLink(NSMaxRange(r), links) { from = r.location; continue }
+                    from = nil
+                    let n = word.numberOfMatches(in: line, range: r)
+                    if n > longMax { out.append((NSRange(location: at + r.location, length: r.length), n)) }
                 }
             }
             at += ns.length + 1

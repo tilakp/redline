@@ -4,6 +4,14 @@ import Testing
 
 /// The style check gives the marks of the web editor (the values come from its functions in Node), block by block.
 @Suite struct StyleTests {
+    @Test func aLongSentenceGoesOnAfterALink() {
+        // "Dr. " in the words of a link does not end the sentence: it has 30 words, from "Please"
+        var code = false
+        let line = "Please ask [Dr. Lee](mailto:lee@example.com) about the plan for the new office, the budget for the team, the dates of the move and the list of tools for all of us. Thanks."
+        let long = StyleCheck.longSentences(line, code: &code)
+        #expect(long.count == 1 && long.first?.0.location == 0 && long.first?.1 == 30)
+    }
+
     private func marks(_ text: String, own: String = "", off: Set<String> = []) -> [String] {
         let ns = text as NSString
         return StyleCheck.hits(text, StyleCheck.words(off: off, own: own), off: off)

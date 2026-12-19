@@ -35,6 +35,11 @@ struct ReadTests {
         #expect(ends(AppController.sentences(text as NSString, NSRange(location: 16, length: 34))) == [[16, 34], [35, 50]])
     }
 
+    @Test func aSentenceNeverEndsInsideALink() {
+        let t = "Ask [Dr. Lee](mailto:lee@example.com) first. The video is at https://youtu.be/watch?v=abc now." as NSString
+        #expect(AppController.sentences(t, NSRange(location: 0, length: t.length)).map(\.text) == ["Ask Dr. Lee first. ", "The video is at link now."])
+    }
+
     @Test func searchSnippets() {
         let body = "Notes about the budget and the hiring plan for next year. We will hire two people in the spring and three more later in the year." as NSString
         #expect(AppController.snippet(body, "hiring") == "…about the budget and the hiring plan for next year. We will hire two people in the spring and t")

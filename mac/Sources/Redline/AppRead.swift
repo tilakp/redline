@@ -37,8 +37,13 @@ extension AppController {
     /// The sentences in a part of the text, as the words that a voice reads: without the Markdown marks, and only those with a letter or a number.
     static func sentences(_ text: NSString, _ part: NSRange) -> [(range: NSRange, text: String)] {
         var out: [(range: NSRange, text: String)] = []
-        text.enumerateSubstrings(in: part, options: .bySentences) { s, r, _, _ in
-            guard let s else { return }
+        let links = EditorView.links(in: text)
+        var from: Int?  // the start of a sentence that goes on after a link
+        text.enumerateSubstrings(in: part, options: [.bySentences, .substringNotRequired]) { _, piece, enclosing, _ in
+            let r = NSRange(location: from ?? piece.location, length: NSMaxRange(piece) - (from ?? piece.location))
+            if NSMaxRange(enclosing) < NSMaxRange(part), EditorView.insideLink(NSMaxRange(enclosing), links) { from = r.location; return }
+            from = nil
+            let s = text.substring(with: r)
             let words = spoken(s)
             guard words.rangeOfCharacter(from: .alphanumerics) != nil else { return }
             let trimmed = s.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression) as NSString

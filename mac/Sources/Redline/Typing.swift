@@ -57,7 +57,12 @@ struct Visible {
 extension EditorView {
     static let item = try! NSRegularExpression(pattern: #"^([ \t]*)([-*+]|\d+[.)])([ \t]+)(\[[ xX]\][ \t]+)?|^(?:>[ \t]?)+"#)
     private static let lineStart = try! NSRegularExpression(pattern: #"^\s*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX]\]\s+)?)*"#)
-    private static let link = try! NSRegularExpression(pattern: #"\[[^\]\n]+\]\(([^)\s]+)\)|https?://[^\s<>)\]]+"#)
+    static let link = try! NSRegularExpression(pattern: #"\[[^\]\n]+\]\(([^)\s]+)\)|https?://[^\s<>)\]]+"#)
+
+    /// The links of a text: Markdown links and web addresses. A sentence never ends inside one, but the sentence finder of
+    /// macOS ends one at the "?" of a web address, at a "!" in a link's words, or after "Dr." just after the "[".
+    static func links(in s: NSString) -> [NSRange] { link.matches(in: s as String, range: NSRange(location: 0, length: s.length)).map(\.range) }
+    static func insideLink(_ i: Int, _ links: [NSRange]) -> Bool { links.contains { $0.location < i && i < NSMaxRange($0) } }
 
     /// Edits of the visible text as one step for undo: (start, end, new text, mark), the last edit first.
     /// New text with mark 1 goes after the text before it, and into its highlight; with mark -1 before the text after it, and into its highlight.

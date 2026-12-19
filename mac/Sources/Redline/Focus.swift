@@ -36,9 +36,11 @@ enum Focus {
         let vs = visible as NSString
         guard vs.length > 0 else { return para }
         let at = map.firstIndex { $0 >= c } ?? vs.length  // the caret in the visible text
+        let links = EditorView.links(in: vs)
         var start = 0, found: (Int, Int)?
         vs.enumerateSubstrings(in: NSRange(location: 0, length: vs.length), options: [.bySentences, .substringNotRequired]) { _, _, enclosing, stop in
             let b = NSMaxRange(enclosing)
+            if b < vs.length, EditorView.insideLink(b, links) { return }
             let part = vs.substring(with: NSRange(location: start, length: b - start))
             if b < vs.length, noEnd.firstMatch(in: part, range: NSRange(location: 0, length: (part as NSString).length)) != nil { return }
             if b > at || b >= vs.length { found = (start, b); stop.pointee = true; return }
