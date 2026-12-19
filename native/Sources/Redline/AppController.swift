@@ -13,7 +13,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var mode = Mode.write
     var review: ReviewController?
     /// Claude or a model is working on this file.
-    var busy = false
+    var busy: Bool { asking }
+
+    // the chat with Claude
+    var chat = Chat()
+    var chatView: ChatView!
+    var askSel = ""                 // the selection that goes with the next request
+    var asking = false
+    var stopping = false
+    var claudeProcess: Process?
+    var pendingOpen: URL?           // a file to open when Claude is done
+    var askButton: NSButton!
+    var resolvedItems: [String: ItemView] = [:]
 
     // the side bar
     var sidebar: Sidebar!
@@ -66,7 +77,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     // MARK: start
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        defaults.register(defaults: ["size": Double(Look.defaultSize), "font": "duo", "theme": "", "focus": "", "panel": 380.0,
+        defaults.register(defaults: ["size": Double(Look.defaultSize), "font": "duo", "theme": "", "focus": "", "panel": 380.0, "ask": 64.0,
                                      "spelling": true, "grammar": true, "dashes": false,
                                      "quotes": NSSpellChecker.isAutomaticQuoteSubstitutionEnabled,
                                      "replacement": NSSpellChecker.isAutomaticTextReplacementEnabled,
@@ -149,11 +160,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         trackButton = button("Track changes", #selector(toggleTracking(_:)), "Track your edits (⇧⌘E)")
         focusButton = button("Focus", #selector(nextFocus(_:)), "Dim all but the current sentence or paragraph (⌘D)")
         commentsButton = button("Comments", #selector(toggleComments(_:)), "Show or hide comments (⌥⌘C)")
+        askButton = button("Ask Claude", #selector(askButtonClicked(_:)), "Ask Claude to edit this file (⌘K)")
         name.lineBreakMode = .byTruncatingMiddle
         status.lineBreakMode = .byTruncatingTail
         let grow = NSView()
         grow.setContentHuggingPriority(.init(1), for: .horizontal)
-        let bar = NSStackView(views: [new, name, status, grow, words, trackButton, commentsButton, focusButton])
+        let bar = NSStackView(views: [new, name, status, grow, words, trackButton, commentsButton, askButton, focusButton])
         bar.spacing = 10
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
         name.setContentCompressionResistancePriority(.init(250), for: .horizontal)
@@ -212,6 +224,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             sidebarWidth,
         ])
         setupSidebarGrip()
+        setupChat()
         NSLayoutConstraint.activate([
             bar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
@@ -270,6 +283,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let size = CGFloat(defaults.double(forKey: "size"))
         editor.column = Look.columnWidth(size)
         editor.restyle(Look.base(font: Look.font(defaults.string(forKey: "font") ?? "duo", size: size)))
+        renderChat()
         switch defaults.string(forKey: "theme") {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -364,6 +378,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     @objc func selectionChanged() {
         updateSelectionButton()
+        trackSelection()
     }
 
     @objc func textChanged() {
@@ -428,6 +443,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func open(_ u: URL) {
         if u == url { return }
+        if asking {  // the result of Claude's work goes to the file and the chat that it is for
+            pendingOpen = u
+            return say("The other file opens after this work. ⌘. stops it.")
+        }
         save()
         rememberPlace()
         guard let text = try? String(contentsOf: u, encoding: .utf8) else { say("Cannot open \(u.lastPathComponent): it is not UTF-8 text", loud: true); return }
@@ -438,6 +457,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         banner.hide()
         let stored = Store.baseline(u)
         setBaseline(stored ?? text)
+        loadChat()
         mode = .write
         show(text)
         showSidebar(nil)  // each file opens for writing: comments show only when you ask
@@ -466,10 +486,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     /// Another app (Claude, git, a sync service) changed the file: you review the changes.
     /// If you typed in the meantime and it is not saved, your version is kept, and the banner offers it.
-    private func checkDisk() {
-        guard let url else { return }
+    func checkDisk(force: Bool = false) {
+        guard let url, !asking || force else { return }  // while Claude works, its edits wait for the end
         guard let d = Self.date(url) else { say("The file is not there any more. Your text is safe here until you close the window.", loud: true); return }
-        guard d != lastDate else { return }
+        guard d != lastDate || force else { return }
         lastDate = d
         guard let text = try? String(contentsOf: url, encoding: .utf8), text != lastText else { return }
         let mine = mode == .write ? Format.serialize(editor.store, log: log) : nil
@@ -544,9 +564,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     // MARK: messages
 
-    var canAskClaude: Bool { false }
-    func askComment(_ thread: CommentThread) {}
-    func showChat() {}
 
     func say(_ text: String, loud: Bool = false) {
         status.stringValue = text
@@ -565,6 +582,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         case #selector(nextFocus(_:)): item.state = editor.focusMode != .off ? .on : .off
         case #selector(toggleComments(_:)): item.state = sidebarOpen && sidebar.tab == .comments ? .on : .off
         case #selector(addComment(_:)): return mode == .write && url != nil
+        case #selector(stopClaude(_:)): return asking
+        case #selector(openAsk(_:)): return url != nil
         case #selector(chooseFont(_:)): item.state = item.representedObject as? String == defaults.string(forKey: "font") ? .on : .off
         case #selector(chooseTheme(_:)): item.state = item.representedObject as? String == defaults.string(forKey: "theme") ? .on : .off
         case #selector(acceptChange(_:)), #selector(rejectChange(_:)): return !editor.changeRanges().isEmpty
@@ -671,6 +690,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                           item("Same as macOS", #selector(chooseTheme(_:)), value: "")]),
         ])
         _ = menu("Review", [
+            item("Ask Claude", #selector(openAsk(_:)), "k"),
+            item("Stop Claude", #selector(stopClaude(_:)), "."),
+            .separator(),
             item("Add Comment", #selector(addComment(_:)), "m", [.command, .option]),
             .separator(),
             item("Track Changes", #selector(toggleTracking(_:)), "e", [.command, .shift]),

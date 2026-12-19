@@ -81,7 +81,12 @@ extension AppController {
             }
             views.append(padded(head, top: 22))
         }
-        for (i, e) in resolved.enumerated().reversed() { views.append(resolvedItem(e, index: i, font)) }
+        resolvedItems = [:]
+        for (i, e) in resolved.enumerated().reversed() {
+            let item = resolvedItem(e, index: i, font)
+            resolvedItems[log[i]] = item
+            views.append(item)
+        }
         sidebar.list.set(views)
         let title = n > 0 ? "Comments (\(n))" : "Comments"
         commentsButton.title = title

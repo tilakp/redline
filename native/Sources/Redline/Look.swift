@@ -75,6 +75,24 @@ enum Look {
                                                             .strikethroughStyle, .strikethroughColor]
 
     /// Colors the text on screen. The colors are temporary attributes of the layout manager: the text does not change.
+    /// Words with the look of the text: Markdown marks dim, headings in their color (for the chat).
+    static func markdown(_ text: String, font: NSFont, color: NSColor = text) -> NSAttributedString {
+        let s = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+        let all = NSRange(location: 0, length: s.length), ns = text as NSString
+        for m in markdown.matches(in: text, range: all) {
+            if m.range(at: 1).location != NSNotFound {
+                s.addAttribute(.foregroundColor, value: dim, range: m.range(at: 1))
+                s.addAttribute(.foregroundColor, value: heading, range: m.range(at: 2))
+            } else if m.range(at: 3).location == NSNotFound {
+                s.addAttribute(.foregroundColor, value: dim, range: m.range)
+            } else if ns.substring(with: m.range(at: 3)) == ns.substring(with: m.range(at: 5)) {
+                s.addAttribute(.foregroundColor, value: dim, range: m.range(at: 3))
+                s.addAttribute(.foregroundColor, value: dim, range: m.range(at: 5))
+            }
+        }
+        return s
+    }
+
     static func paint(_ lm: NSLayoutManager, _ s: NSAttributedString, comments: Bool = true) {
         let all = NSRange(location: 0, length: s.length)
         for k in painted { lm.removeTemporaryAttribute(k, forCharacterRange: all) }

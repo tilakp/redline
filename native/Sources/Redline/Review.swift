@@ -269,6 +269,8 @@ final class ChangePopup: NSView {
     @objc private func rejectClicked() { onReject() }
 
     /// The reason (none: no line for it), and which decision is made already (it shows in the accent color).
+    var reason: String { why.isHidden ? "" : why.stringValue }
+
     func set(why text: String?, font: NSFont, decision: Diff.Decision?) {
         why.stringValue = text ?? ""
         why.font = font

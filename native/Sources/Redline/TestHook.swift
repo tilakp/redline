@@ -173,10 +173,20 @@ final class TestHook {
             if cmd == "hover" { app.hoveredText(r.location) } else { app.clickedText(r.location) }
         case "state":  // the mode, the words of the top bars and of the banner
             let bars = [app.reviewBar.isHidden ? nil : app.reviewCount.stringValue, app.changeBar.isHidden ? nil : "tracked bar",
-                        app.banner.isHidden ? nil : "banner: " + app.banner.message, app.popup.isHidden ? nil : "popup"].compactMap { $0 }
+                        app.banner.isHidden ? nil : "banner: " + app.banner.message, app.popup.isHidden ? nil : "popup" + (app.popup.reason.isEmpty ? "" : ": " + app.popup.reason)].compactMap { $0 }
             log += "\(arg): \(app.mode) | " + bars.joined(separator: " | ") + "\n"
         case "text":  // the text of the editor as it is on the screen (in a review: old and new words)
             log += "\(arg): " + editor.store.string.debugDescription + "\n"
+        case "chat":  // the messages of the chat (what Claude gets in braces), and whether Claude works
+            let m = app.chat.msgs.map { m in
+                "\(m.who): \(m.text)" + (m.sel.map { " [sel: \($0)]" } ?? "") + (m.meta.map { " [\($0)]" } ?? "")
+                    + (m.ctx.map { " {\($0.debugDescription)}" } ?? "") + (m.sent == true ? " (sent)" : "")
+            }
+            log += "\(arg): session \(app.chat.session.isEmpty ? "none" : app.chat.session)\(app.asking ? ", working" : "") | "
+                + m.joined(separator: " | ") + "\n"
+        case "link":  // link <n>: a click on the link of the n-th chat message (from 0)
+            if let i = Int(arg), i < app.chat.msgs.count, let l = app.chat.msgs[i].link { app.chatLink(l) } else { log += "no link: \(arg)\n" }
+            log += "link \(arg): tab \(app.sidebar.tab), \(app.activeThread.map { "active: " + $0.comments.joined(separator: " / ") } ?? "no active comment")\n"
         case "quit": steps = []
         default: log += "unknown step: \(line)\n"
         }

@@ -327,6 +327,15 @@ final class GrowingText: NSTextView {
         setContentCompressionResistancePriority(.required, for: .vertical)
     }
 
+    /// A new font for all of the text, also for the words that you type next.
+    func use(_ f: NSFont) {
+        guard f != font else { return }
+        font = f
+        typingAttributes[.font] = f
+        needsDisplay = true
+        invalidateIntrinsicContentSize()
+    }
+
     override var intrinsicContentSize: NSSize {
         guard let lm = layoutManager, let tc = textContainer else { return super.intrinsicContentSize }
         lm.ensureLayout(for: tc)

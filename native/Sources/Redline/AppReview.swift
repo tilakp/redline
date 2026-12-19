@@ -47,6 +47,7 @@ extension AppController {
         mode = .review
         let r = ReviewController(baseline: base, current: current)
         review = r
+        noteClaudeComments(base, current)
         navIndex = nil
         log = r.log
         hidePopup()
@@ -77,6 +78,11 @@ extension AppController {
             lastDate = Self.date(url)
         }
         setBaseline(result)
+        let segs = r.segs, rejected = segs.indices.compactMap { i -> Chat.Edit? in
+            guard segs[i].isChange, (all ?? segs[i].d) == .reject else { return nil }
+            return Ask.inWords(i > 0 ? segs[i - 1].eq : nil, segs[i].del, segs[i].ins, i + 1 < segs.count ? segs[i + 1].eq : nil)
+        }
+        noteDecision(rejected, accept: false, all: all == .reject && r.changeCount > 1)
         enterWrite(result, caret: defaults.integer(forKey: "place:" + url.path))
         if let (quote, text) = pendingReply {
             pendingReply = nil
@@ -162,7 +168,7 @@ extension AppController {
         popupFor = .review(seg)
         popup.onAccept = { [weak self] in self?.decideReview(seg, .accept); self?.refreshPopup() }
         popup.onReject = { [weak self] in self?.decideReview(seg, .reject); self?.refreshPopup() }
-        popup.set(why: nil, font: sideFont.withSize(13), decision: r.segs[seg].d)
+        popup.set(why: chat.why(r.segs[seg].del, r.segs[seg].ins), font: sideFont.withSize(13), decision: r.segs[seg].d)
         place(popup, over: range)
     }
 
@@ -186,7 +192,7 @@ extension AppController {
     private func refreshPopup() {
         guard case .review(let seg) = popupFor, let r = review else { return }
         guard let range = r.range(of: seg), range.length > 0 else { return hidePopup() }
-        popup.set(why: nil, font: sideFont.withSize(13), decision: r.segs[seg].d)
+        popup.set(why: chat.why(r.segs[seg].del, r.segs[seg].ins), font: sideFont.withSize(13), decision: r.segs[seg].d)
         place(popup, over: range)
     }
 
