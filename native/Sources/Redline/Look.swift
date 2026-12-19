@@ -2,7 +2,7 @@ import AppKit
 
 /// The colors, fonts and spacing of the page. They are the same as in the web editor (the :root styles in index.html).
 enum Look {
-    private static func color(_ light: UInt32, _ dark: UInt32) -> NSColor {
+    static func color(_ light: UInt32, _ dark: UInt32) -> NSColor {
         func rgb(_ v: UInt32) -> NSColor {
             NSColor(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
         }
@@ -18,6 +18,8 @@ enum Look {
     static let deleted = color(0xc0392b, 0xf08b80)
     static let insertedBack = color(0xdff3e6, 0x183626)
     static let deletedBack = color(0xfbe3e0, 0x3d1f1c)
+    /// The shade of a long sentence (style check): 8% of the text color.
+    static let shade = faint(text, 0.08)
     /// The color of boxes: a new comment, a reply, a message in the chat.
     static let note = color(0xffffff, 0x242422)
     /// The heading text: the accent color mixed with the text color, 55 to 45.

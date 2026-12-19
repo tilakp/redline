@@ -58,6 +58,14 @@ if args.count == 4, args[1] == "--html2md" {
     exit(0)
 }
 
+// the parity check of the style check: [text, own words] -> [[start, end, tip]]
+if args.count == 4, args[1] == "--style" {
+    let cases = try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: args[2]))) as! [[String]]
+    let out = cases.map { c in StyleCheck.hits(c[0], StyleCheck.words(off: [], own: c[1]), off: []).map { [$0.range.location, NSMaxRange($0.range), $0.tip] as [Any] } }
+    try! JSONSerialization.data(withJSONObject: out).write(to: URL(fileURLWithPath: args[3]))
+    exit(0)
+}
+
 let app = NSApplication.shared
 let controller = AppController()
 app.delegate = controller

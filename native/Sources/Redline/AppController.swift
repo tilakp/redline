@@ -10,7 +10,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     enum Mode { case write, review, rewrite }
     /// write: you edit the text. review: you decide on Claude's changes. rewrite: you keep the new or the old text of a writing style.
-    var mode = Mode.write
+    var mode = Mode.write { didSet { updateMarks() } }
     var review: ReviewController?
     /// Claude or a model is working on this file.
     var busy: Bool { asking || aiBusy }
@@ -26,6 +26,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var rewriteShow: NSButton!
     var picker: Picker?
     var dialog: Dialog?
+    // style check and syntax highlight
+    var styleButton: NSButton!
+    var styleEdit: NSButton!
+    var styleChecker: StyleCheck.Checker?
+    var styleSetup = ""                 // the groups that are off and your words, of styleChecker
+    let syntaxTags = Syntax()
+    let styleTip = Tip()
     lazy var learn = Learn.load()
     var learning = false
     var learnRun: AIRun?
@@ -155,6 +162,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         editor.openFile = { [weak self] in self?.open($0) }
         editor.commentsChanged = { [weak self] in self?.renderComments(); self?.textChanged() }
         editor.hovered = { [weak self] in self?.hoveredText($0) }
+        editor.marksChanged = { [weak self] in self?.showStyleCount() }
         editor.clicked = { [weak self] in self?.clickedText($0) }
         scroll = PageScrollView(frame: content.bounds)
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -180,12 +188,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         focusButton = button("Focus", #selector(nextFocus(_:)), "Dim all but the current sentence or paragraph (⌘D)")
         commentsButton = button("Comments", #selector(toggleComments(_:)), "Show or hide comments (⌥⌘C)")
         askButton = button("Ask Claude", #selector(askButtonClicked(_:)), "Ask Claude to edit this file (⌘K)")
+        styleButton = button("Style check", #selector(toggleStyle(_:)),
+                             "Mark fillers, clichés, difficult words, long sentences and more (⌥⇧⌘D). The file does not change.")
+        styleEdit = button("✎", #selector(editStyleWords(_:)), "Edit the style check words")
+        styleEdit.isHidden = true
         name.lineBreakMode = .byTruncatingMiddle
         status.lineBreakMode = .byTruncatingTail
         let grow = NSView()
         grow.setContentHuggingPriority(.init(1), for: .horizontal)
-        let bar = NSStackView(views: [new, name, status, grow, words, trackButton, commentsButton, askButton, focusButton])
+        let bar = NSStackView(views: [new, name, status, grow, words, trackButton, commentsButton, askButton, focusButton, styleButton, styleEdit])
         bar.spacing = 10
+        bar.setCustomSpacing(4, after: styleButton)
+        // in a narrow window these go first: they have a shortcut and a menu item (as in the web editor)
+        for b in [focusButton!, styleButton!, styleEdit!] { bar.setVisibilityPriority(.detachOnlyIfNecessary, for: b) }
+        bar.setVisibilityPriority(.init(950), for: words)  // then the word count
+        bar.setClippingResistancePriority(.defaultLow, for: .horizontal)  // so the window can be narrow: the bar drops those
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
         name.setContentCompressionResistancePriority(.init(250), for: .horizontal)
         status.setContentCompressionResistancePriority(.init(240), for: .horizontal)
@@ -348,6 +365,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         editor.isAutomaticQuoteSubstitutionEnabled = defaults.bool(forKey: "quotes")
         editor.isAutomaticTextReplacementEnabled = defaults.bool(forKey: "replacement")
         editor.isAutomaticSpellingCorrectionEnabled = defaults.bool(forKey: "autocorrect")
+        updateMarks()
     }
 
     /// The Edit menu changes these in the text view: keep them for the next start.
@@ -421,6 +439,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     @objc func textChanged() {
+        hideTip()
         countTimer?.invalidate()  // the counts come when you stop for a moment: they are slow in a long text
         countTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in self?.updateCounts() }
         guard url != nil else { return }
@@ -620,6 +639,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         switch item.action {
         case #selector(toggleTracking(_:)): item.state = editor.tracking ? .on : .off
         case #selector(nextFocus(_:)): item.state = editor.focusMode != .off ? .on : .off
+        case #selector(toggleStyle(_:)): item.state = defaults.bool(forKey: "style") ? .on : .off
+        case #selector(toggleSyntax(_:)): item.state = defaults.bool(forKey: "syntax") ? .on : .off
         case #selector(toggleComments(_:)): item.state = sidebarOpen && sidebar.tab == .comments ? .on : .off
         case #selector(addComment(_:)): return mode == .write && url != nil
         case #selector(stopClaude(_:)): return asking || aiBusy
@@ -759,6 +780,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             item("Show or Hide Comments", #selector(toggleComments(_:)), "c", [.command, .option]),
             .separator(),
             item("Focus: Off, Sentence, Paragraph", #selector(nextFocus(_:)), "d"),
+            item("Style Check", #selector(toggleStyle(_:)), "d", [.command, .option, .shift]),
+            item("Style Check Words…", #selector(editStyleWords(_:))),
+            item("Syntax Highlight", #selector(toggleSyntax(_:))),
             .separator(),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])

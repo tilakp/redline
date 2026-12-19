@@ -6,6 +6,7 @@ class Dialog: NSObject, NSWindowDelegate {
     let stack = NSStackView()
     private weak var parent: NSWindow?
     private var keep: Dialog?  // the dialog lives while it is open
+    private var kept: [AnyObject] = []
     var onCancel: () -> Void = {}
 
     init(title: String, note: String? = nil, width: CGFloat = 460) {
@@ -43,8 +44,12 @@ class Dialog: NSObject, NSWindowDelegate {
         if full { v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true }
     }
 
+    /// Keeps an object (the target of a button) while the dialog is open.
+    func keep(_ o: AnyObject) { kept.append(o) }
+
     /// The buttons, the main one last.
-    func buttons(cancel: String = "Cancel", main: String, _ act: @escaping () -> Void) {
+    @discardableResult
+    func buttons(cancel: String = "Cancel", main: String, _ act: @escaping () -> Void) -> NSButton {
         let c = NSButton(title: cancel, target: self, action: #selector(cancelClicked))
         c.keyEquivalent = "\u{1b}"
         let m = NSButton(title: main, target: self, action: #selector(mainClicked))
@@ -54,6 +59,7 @@ class Dialog: NSObject, NSWindowDelegate {
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let row = NSStackView(views: [spacer, c, m])
         add(row)
+        return m
     }
     private var mainAct: () -> Void = {}
 
@@ -63,15 +69,21 @@ class Dialog: NSObject, NSWindowDelegate {
     func open(in window: NSWindow) {
         parent = window
         keep = self
+        fit()
+        window.beginSheet(panel)
+    }
+
+    /// The size of the dialog after a view shows or hides.
+    func fit() {
         panel.layoutIfNeeded()
         panel.setContentSize(stack.fittingSize)
-        window.beginSheet(panel)
     }
 
     func close() {
         parent?.endSheet(panel)
         panel.orderOut(nil)
         keep = nil
+        kept = []
     }
 }
 

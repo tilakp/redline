@@ -33,6 +33,19 @@ final class EditorView: NSTextView, NSTextViewDelegate {
     var clicked: (Int) -> Void = { _ in }
     /// The highlights and the ✱ show only when the comments are open, as in the web editor.
     var showComments = true { didSet { if showComments != oldValue { paint() } } }
+    /// Style check and syntax highlight (the app sets them; nil: off). They use the text that you see, without deleted text.
+    var styleCheck: StyleCheck.Checker? { didSet { if styleCheck !== oldValue { paint() } } }
+    var syntax: Syntax? {
+        didSet {
+            guard syntax !== oldValue else { return }
+            oldValue?.stop()
+            syntax?.changed = { [weak self] in self?.paint() }
+            paint()
+        }
+    }
+    /// The marks of the style check, in the storage (for the tips). `marksChanged`: there are other marks now.
+    private(set) var styleHits: [StyleCheck.Hit] = []
+    var marksChanged: () -> Void = {}
     private var centerTimer: Timer?
 
     private enum Way { case none, back, forward }
@@ -146,7 +159,50 @@ final class EditorView: NSTextView, NSTextViewDelegate {
 
     func paint() {
         guard let lm = layoutManager, !hasMarkedText() else { return }
+        let v = styleCheck != nil || syntax != nil ? Visible(store) : nil
+        paintSyntax(v)
         Look.paint(lm, store, comments: showComments)
+        paintStyle(lm, v)
+    }
+
+    /// The colors of syntax highlight go to the layout manager, which uses them only for the text that it draws
+    /// (thousands of colors as attributes make each key press slow). The page is drawn again for new tags only:
+    /// after a key press, the old tags move with the text.
+    private var syntaxShown = -1
+    private func paintSyntax(_ v: Visible?) {
+        guard let page = pageLayout else { return }
+        if let v, let syntax {
+            page.syntax = syntax.tags(for: v.text).map { (v.range($0.range.location, NSMaxRange($0.range)), Syntax.colors[$0.kind]) }
+        } else {
+            page.syntax = []
+        }
+        let shown = syntax?.version ?? -1
+        if shown != syntaxShown {
+            syntaxShown = shown
+            needsDisplay = true
+        }
+    }
+
+    /// A word to remove is struck through; a long sentence has a shade. Deleted text keeps its own line,
+    /// and a highlight of a comment keeps its color.
+    private func paintStyle(_ lm: NSLayoutManager, _ v: Visible?) {
+        let old = styleHits
+        styleHits = []
+        if let v, let styleCheck {
+            for h in styleCheck.hits(v.text as String) {
+                let r = v.range(h.range.location, NSMaxRange(h.range))
+                styleHits.append(StyleCheck.Hit(range: r, tip: h.tip, long: h.long))
+                store.enumerateAttributes(in: r) { a, part, _ in
+                    if h.long {
+                        if !(showComments && a[.thread] != nil) { lm.addTemporaryAttribute(.backgroundColor, value: Look.shade, forCharacterRange: part) }
+                    } else if a[.change] as? String != "del" {
+                        lm.addTemporaryAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .strikethroughColor: Look.dim],
+                                                  forCharacterRange: part)
+                    }
+                }
+            }
+        }
+        if styleHits != old { marksChanged() }
     }
 
     /// One key press can change the text more than one time: the colors come one time, after the key press.
@@ -230,7 +286,7 @@ final class EditorView: NSTextView, NSTextViewDelegate {
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         let p = convert(event.locationInWindow, from: nil)
-        if subviews.contains(where: { !$0.isHidden && $0.frame.contains(p) }) { return }  // over a box on the text
+        if subviews.contains(where: { !$0.isHidden && $0.hitTest(p) != nil }) { return }  // over a box on the text (a tip lets the mouse through)
         hovered(characterIndex(at: p))
     }
 
@@ -554,8 +610,34 @@ final class EditorView: NSTextView, NSTextViewDelegate {
 
 /// Highlights have their color behind the letters only, with round corners (as the web editor's mark),
 /// not across the whole height of the line. In Focus, the text outside `focus` is drawn with less alpha.
-final class PageLayoutManager: NSLayoutManager {
+final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     var focus: NSRange?
+    /// The colors of syntax highlight: ranges in the storage, in order. All other colors cover them.
+    var syntax: [(NSRange, NSColor)] = []
+
+    override init() {
+        super.init()
+        delegate = self
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Adds the color of syntax highlight to the text that is drawn, where no other color is.
+    func layoutManager(_ lm: NSLayoutManager, shouldUseTemporaryAttributes attrs: [NSAttributedString.Key: Any], forDrawingToScreen toScreen: Bool,
+                       atCharacterIndex i: Int, effectiveRange range: NSRangePointer?) -> [NSAttributedString.Key: Any]? {
+        guard !syntax.isEmpty, attrs[.foregroundColor] == nil else { return attrs }
+        var lo = 0, hi = syntax.count  // the first color that ends after i
+        while lo < hi { let mid = (lo + hi) / 2; if NSMaxRange(syntax[mid].0) <= i { lo = mid + 1 } else { hi = mid } }
+        var r = range?.pointee ?? NSRange(location: i, length: 1), out = attrs
+        if lo < syntax.count, syntax[lo].0.location <= i {
+            out[.foregroundColor] = syntax[lo].1
+            r = NSIntersectionRange(r, syntax[lo].0)
+        } else {
+            let end = lo < syntax.count ? syntax[lo].0.location : Int.max
+            r = NSIntersectionRange(r, NSRange(location: i, length: end - i))
+        }
+        if NSLocationInRange(i, r) { range?.pointee = r }
+        return out
+    }
     /// A comment that has an outline: the mouse is over it or over its thread in the side bar.
     var active: NSRange? {
         didSet {
@@ -587,14 +669,17 @@ final class PageLayoutManager: NSLayoutManager {
     }
 
     override func drawBackground(forGlyphRange glyphs: NSRange, at origin: NSPoint) {
-        inParts(glyphs) { super.drawBackground(forGlyphRange: $0, at: origin) }
+        inParts(glyphs) {
+            super.drawBackground(forGlyphRange: $0, at: origin)
+            drawBands($0, at: origin)
+        }
         guard let a = active, let tc = textContainers.first, let storage = textStorage, NSMaxRange(a) <= storage.length else { return }
         let g = glyphRange(forCharacterRange: a, actualCharacterRange: nil)
         guard NSIntersectionRange(g, glyphs).length > 0 || g.length == 0,
               let font = storage.attribute(.font, at: a.location, effectiveRange: nil) as? NSFont else { return }
         let h = (font.ascender - font.descender + 4).rounded()
         Look.accent.setStroke()
-        enumerateEnclosingRects(forGlyphRange: g, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: tc) { r, _ in
+        lineRects(g, in: tc) { r in
             let box = r.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -1, dy: max(0, (r.height - h) / 2) - 1)
             let p = NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3)
             p.lineWidth = 2
@@ -602,17 +687,41 @@ final class PageLayoutManager: NSLayoutManager {
         }
     }
 
+    /// A highlight and the shade of a long sentence are drawn by drawBands.
     override func fillBackgroundRectArray(_ rects: UnsafePointer<NSRect>, count: Int, forCharacterRange range: NSRange, color: NSColor) {
-        guard color == Look.highlight, let storage = textStorage, range.location < storage.length,
-              let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else {
-            super.fillBackgroundRectArray(rects, count: count, forCharacterRange: range, color: color)
-            return
+        if color == Look.highlight || color == Look.shade { return }
+        super.fillBackgroundRectArray(rects, count: count, forCharacterRange: range, color: color)
+    }
+
+    /// A highlight (or a shade) in one piece for each line, behind the letters only. AppKit fills each run of other
+    /// attributes alone, with its own rounding: the colors of syntax highlight would cut a highlight with thin lines.
+    private func drawBands(_ glyphs: NSRange, at origin: NSPoint) {
+        guard let tc = textContainers.first, let storage = textStorage else { return }
+        let chars = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        var i = chars.location
+        while i < NSMaxRange(chars) {
+            var run = NSRange()
+            let color = temporaryAttribute(.backgroundColor, atCharacterIndex: i, longestEffectiveRange: &run, in: chars) as? NSColor
+            defer { i = max(NSMaxRange(run), i + 1) }
+            guard let color, color == Look.highlight || color == Look.shade,
+                  let font = storage.attribute(.font, at: run.location, effectiveRange: nil) as? NSFont else { continue }
+            let h = (font.ascender - font.descender + 4).rounded(), corner: CGFloat = color == Look.highlight ? 2 : 0  // a long sentence: a plain band
+            color.setFill()
+            lineRects(glyphRange(forCharacterRange: run, actualCharacterRange: nil), in: tc) { r in
+                let box = r.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0, dy: max(0, (r.height - h) / 2))
+                NSBezierPath(roundedRect: box, xRadius: corner, yRadius: corner).fill()
+            }
         }
-        let h = (font.ascender - font.descender + 4).rounded()
-        color.setFill()
-        for i in 0..<count {
-            let r = rects[i].insetBy(dx: 0, dy: max(0, (rects[i].height - h) / 2))
-            NSBezierPath(roundedRect: r, xRadius: 2, yRadius: 2).fill()
+    }
+
+    /// One rectangle for each line of the glyphs (AppKit joins full lines into one rectangle).
+    private func lineRects(_ glyphs: NSRange, in tc: NSTextContainer, _ body: (NSRect) -> Void) {
+        var rects: [NSRect] = []
+        enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, line, _ in
+            let part = NSIntersectionRange(line, glyphs)
+            guard part.length > 0 else { return }
+            self.enumerateEnclosingRects(forGlyphRange: part, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: tc) { r, _ in rects.append(r) }
         }
+        rects.forEach(body)
     }
 }

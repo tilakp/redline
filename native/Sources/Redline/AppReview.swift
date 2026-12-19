@@ -203,7 +203,7 @@ extension AppController {
     }
 
     /// Above the first line of the words, and inside the column.
-    private func place(_ box: NSView, over range: NSRange) {
+    func place(_ box: NSView, over range: NSRange) {
         guard let first = editor.rect(of: NSRange(location: range.location, length: 1)) else { return }
         if box.superview !== editor { editor.addSubview(box) }
         let right = editor.textContainerOrigin.x + (editor.textContainer?.size.width ?? 600)

@@ -52,7 +52,8 @@ final class TestHook {
         case "char":
             let start = Date()
             key(arg, 0)
-            app.window.displayIfNeeded()  // the time includes layout and drawing
+            editor.paint()  // the colors and marks come just after a key press: the time includes them
+            app.window.displayIfNeeded()  // and layout and drawing
             times.append(Date().timeIntervalSince(start) * 1000)
             return 0.03
         case "times":
@@ -182,7 +183,8 @@ final class TestHook {
         case "state":  // the mode, the words of the top bars and of the banner
             let bars = [app.reviewBar.isHidden ? nil : app.reviewCount.stringValue, app.changeBar.isHidden ? nil : "tracked bar",
                         app.rewriteBar.isHidden ? nil : "rewrite: \(app.rewriteTitle.stringValue) \(app.rewriteFacts.stringValue)",
-                        app.banner.isHidden ? nil : "banner: " + app.banner.message, app.popup.isHidden ? nil : "popup" + (app.popup.reason.isEmpty ? "" : ": " + app.popup.reason)].compactMap { $0 }
+                        app.banner.isHidden ? nil : "banner: " + app.banner.message, app.popup.isHidden ? nil : "popup" + (app.popup.reason.isEmpty ? "" : ": " + app.popup.reason),
+                        app.styleTip.isHidden ? nil : "tip: " + app.styleTip.text].compactMap { $0 }
             log += "\(arg): \(app.mode) | " + bars.joined(separator: " | ") + "\n"
         case "text":  // the text of the editor as it is on the screen (in a review: old and new words)
             log += "\(arg): " + editor.store.string.debugDescription + "\n"
@@ -199,12 +201,24 @@ final class TestHook {
         case "pick":  // pick <title>: a click on the row of the open picker
             guard let p = app.picker, let i = p.shown.firstIndex(where: { $0.title == arg }) else { log += "no row: \(arg)\n"; break }
             p.pick(i)
-        case "field":  // field <n> <text>: the text of the n-th field of the open dialog (from 1)
+        case "field":  // field <n> <text>: the text of the n-th field (or text box) of the open dialog, from 1; \n is a new line
             let words = arg.split(separator: " ", maxSplits: 1).map(String.init)
-            func fields(_ v: NSView) -> [NSTextField] { ([v as? NSTextField].compactMap { $0 }.filter(\.isEditable)) + v.subviews.flatMap(fields) }
+            func fields(_ v: NSView) -> [NSView] {
+                let me = (v as? NSTextField)?.isEditable == true || (v as? NSTextView)?.isEditable == true ? [v] : []
+                return me + v.subviews.flatMap(fields)
+            }
+            let value = words.count > 1 ? words[1].replacingOccurrences(of: "\\n", with: "\n") : ""
             if let sheet = app.window.attachedSheet?.contentView, let n = Int(words[0]), n <= fields(sheet).count {
-                fields(sheet)[n - 1].stringValue = words.count > 1 ? words[1] : ""
+                let f = fields(sheet)[n - 1]
+                if let t = f as? NSTextView { t.string = value } else { (f as? NSTextField)?.stringValue = value }
             } else { log += "no field: \(arg)\n" }
+        case "marks":  // the marks of the style check (words and reason), the button, and the first syntax colors
+            let ns = editor.store.string as NSString
+            log += "\(arg): \(app.styleButton.title)" + (app.styleEdit.isHidden ? "" : " ✎") + "\n"
+            for h in editor.styleHits { log += "  [\(ns.substring(with: h.range))] \(h.tip)\n" }
+            let names = ["noun", "verb", "adj", "adv", "conj"], v = Visible(editor.store)
+            let tags = editor.syntax?.tags(for: v.text) ?? []
+            if editor.syntax != nil { log += "  syntax: " + tags.prefix(8).map { "\(v.text.substring(with: $0.range))=\(names[$0.kind])" }.joined(separator: " ") + "\n" }
         case "dialog":  // the words of the open dialog
             func words(_ v: NSView) -> [String] {
                 if v.isHidden { return [] }
@@ -221,6 +235,9 @@ final class TestHook {
             app.defaults.set(words.count > 1 ? words[1] : "", forKey: words[0])
         case "action":  // action <selector:>: a menu command, as from the menu
             if !NSApp.sendAction(NSSelectorFromString(arg), to: nil, from: nil) { log += "no action: \(arg)\n" }
+        case "size":  // size <width> <height>: the size of the window's content
+            let wh = arg.split(separator: " ").compactMap { Double($0) }
+            if wh.count == 2 { app.window.setContentSize(NSSize(width: wh[0], height: wh[1])) }
         case "quit": steps = []
         default: log += "unknown step: \(line)\n"
         }

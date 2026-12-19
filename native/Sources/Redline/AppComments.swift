@@ -285,6 +285,7 @@ extension AppController {
         let a = i.flatMap { editor.anchor(at: $0) }
         if a?.thread !== activeThread, flashTimer?.isValid != true { activate(a?.thread, a != nil) }
         hoverChange(i)
+        hoverStyle(i)
     }
 
     // MARK: a new comment
