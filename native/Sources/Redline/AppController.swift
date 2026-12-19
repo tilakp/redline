@@ -5,18 +5,53 @@ import UniformTypeIdentifiers
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation {
     var window: NSWindow!
     var editor: EditorView!
-    private var scroll: NSScrollView!
+    var scroll: PageScrollView!
+    var smooth: SmoothScroll!
+
+    enum Mode { case write, review, rewrite }
+    /// write: you edit the text. review: you decide on Claude's changes. rewrite: you keep the new or the old text of a writing style.
+    var mode = Mode.write
+    var review: ReviewController?
+    /// Claude or a model is working on this file.
+    var busy = false
+
+    // the side bar
+    var sidebar: Sidebar!
+    var sidebarOpen = false
+    var sidebarWidth: NSLayoutConstraint!
+    var scrollToEdge: NSLayoutConstraint!
+    var scrollToSidebar: NSLayoutConstraint!
+    var commentsButton: NSButton!
+    var threadItems: [ObjectIdentifier: ItemView] = [:]
+    var activeThread: CommentThread?
+    var flashTimer: Timer?
+    var pendingComment: (NSRange, String)?
+    var commentBox: CommentBox?
+    lazy var selectionButton = FloatButton("✱ Comment", target: self, action: #selector(addComment(_:)))
+
+    // the review
+    var baseline: String?           // the text that you last saw: another text in the file is a change to review
+    var reviewBar: NSStackView!
+    let reviewCount = AppController.label(bold: true)
+    var navIndex: Int?              // the change that ⌥⌘↓ went to
+    let popup = ChangePopup()
+    var popupFor: PopupTarget?
+    var popupHide: Timer?
+    var pendingReply: (String, String)?
+    var reviewItems: [(ReviewThread, ItemView)] = []
+    var banner: Banner!
     private let name = AppController.label(), status = AppController.label(), words = AppController.label()
     private var trackButton: NSButton!
-    private var changeBar: NSStackView!
+    private var focusButton: NSButton!
+    var changeBar: NSStackView!
     private let changeCount = AppController.label(bold: true)
     private let empty = AppController.label()
 
     // the open file
     private(set) var url: URL?
-    private var log: [String] = []
-    private var lastText: String?   // the file text, as this app last read or wrote it
-    private var lastDate: Date?
+    var log: [String] = []
+    var lastText: String?   // the file text, as this app last read or wrote it
+    var lastDate: Date?
     private var saveTimer: Timer?
     private var watchTimer: Timer?
     private var statusTimer: Timer?
@@ -26,12 +61,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// Test runs use their own settings (REDLINE_DEFAULTS) and do not go into Open Recent.
     private let env = ProcessInfo.processInfo.environment
     private lazy var testing = env["REDLINE_DEFAULTS"] != nil
-    private lazy var defaults = env["REDLINE_DEFAULTS"].flatMap { UserDefaults(suiteName: $0) } ?? .standard
+    lazy var defaults = env["REDLINE_DEFAULTS"].flatMap { UserDefaults(suiteName: $0) } ?? .standard
 
     // MARK: start
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        defaults.register(defaults: ["size": Double(Look.defaultSize), "font": "duo", "theme": "",
+        defaults.register(defaults: ["size": Double(Look.defaultSize), "font": "duo", "theme": "", "focus": "", "panel": 380.0,
                                      "spelling": true, "grammar": true, "dashes": false,
                                      "quotes": NSSpellChecker.isAutomaticQuoteSubstitutionEnabled,
                                      "replacement": NSSpellChecker.isAutomaticTextReplacementEnabled,
@@ -88,27 +123,37 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
         editor = EditorView(width: 680)
         editor.openFile = { [weak self] in self?.open($0) }
-        scroll = NSScrollView(frame: content.bounds)
-        scroll.autoresizingMask = [.width, .height]
+        editor.commentsChanged = { [weak self] in self?.renderComments(); self?.textChanged() }
+        editor.hovered = { [weak self] in self?.hoveredText($0) }
+        editor.clicked = { [weak self] in self?.clickedText($0) }
+        scroll = PageScrollView(frame: content.bounds)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = true
         scroll.backgroundColor = Look.background
         scroll.documentView = editor
         editor.frame = NSRect(origin: .zero, size: scroll.contentSize)
+        smooth = SmoothScroll(scroll)
+        editor.smooth = smooth
+        scroll.userScrolled = { [weak self] in self?.smooth.stop(); self?.editor.stopCentering() }
         content.addSubview(scroll)
         NotificationCenter.default.addObserver(self, selector: #selector(textChanged), name: NSText.didChangeNotification, object: editor)
+        NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged), name: NSTextView.didChangeSelectionNotification, object: editor)
+
         NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scroll)
         scroll.postsFrameChangedNotifications = true
 
         // the bottom bar
         let new = button("＋ New", #selector(newDraft(_:)), "Start an empty draft (⌘N)")
         trackButton = button("Track changes", #selector(toggleTracking(_:)), "Track your edits (⇧⌘E)")
+        focusButton = button("Focus", #selector(nextFocus(_:)), "Dim all but the current sentence or paragraph (⌘D)")
+        commentsButton = button("Comments", #selector(toggleComments(_:)), "Show or hide comments (⌥⌘C)")
         name.lineBreakMode = .byTruncatingMiddle
         status.lineBreakMode = .byTruncatingTail
         let grow = NSView()
         grow.setContentHuggingPriority(.init(1), for: .horizontal)
-        let bar = NSStackView(views: [new, name, status, grow, words, trackButton])
+        let bar = NSStackView(views: [new, name, status, grow, words, trackButton, commentsButton, focusButton])
         bar.spacing = 10
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
         name.setContentCompressionResistancePriority(.init(250), for: .horizontal)
@@ -124,12 +169,49 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         changeBar.isHidden = true
         content.addSubview(changeBar)
 
+        // the top bar of a review
+        let done = button("Done", #selector(reviewDone(_:)), "Keep your decisions; undecided changes stay")
+        done.contentTintColor = Look.accent
+        done.font = .systemFont(ofSize: 13, weight: .semibold)
+        reviewBar = NSStackView(views: [reviewCount, button("Accept all", #selector(reviewAcceptAll(_:)), "Keep all of Claude's changes"),
+                                        button("Reject all", #selector(reviewRejectAll(_:)), "Keep your text as it was"), done])
+        reviewBar.spacing = 8
+        reviewBar.translatesAutoresizingMaskIntoConstraints = false
+        reviewBar.isHidden = true
+        content.addSubview(reviewBar)
+        setupPopup()
+
+        banner = Banner(buttons: [button("Restore mine", #selector(restoreMine(_:)), "Put your version in the file"),
+                                  button("Copy mine", #selector(copyMine(_:)), "Copy your version"),
+                                  button("Discard", #selector(discardMine(_:)), "Forget your version")])
+        banner.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(banner)
+
         empty.stringValue = "⌘N: a new draft    ⌘O: open a file"
         empty.font = .systemFont(ofSize: 15)
         empty.translatesAutoresizingMaskIntoConstraints = false
         empty.isHidden = true
         content.addSubview(empty)
 
+        sidebar = Sidebar(frame: .zero)
+        sidebar.app = self
+        sidebar.isHidden = true
+        sidebar.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(sidebar)
+        sidebarWidth = sidebar.widthAnchor.constraint(equalToConstant: CGFloat(defaults.double(forKey: "panel")))
+        scrollToEdge = scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor)
+        scrollToSidebar = scroll.trailingAnchor.constraint(equalTo: sidebar.leadingAnchor)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            scroll.topAnchor.constraint(equalTo: content.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            scrollToEdge,
+            sidebar.topAnchor.constraint(equalTo: content.topAnchor),
+            sidebar.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -38),
+            sidebar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            sidebarWidth,
+        ])
+        setupSidebarGrip()
         NSLayoutConstraint.activate([
             bar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
@@ -139,15 +221,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             fade.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             fade.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             fade.heightAnchor.constraint(equalToConstant: 66),
-            changeBar.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            changeBar.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             changeBar.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
-            empty.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            reviewBar.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+            reviewBar.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
+            banner.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+            banner.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -52),
+            empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             empty.centerYAnchor.constraint(equalTo: content.centerYAnchor),
         ])
         resized()
     }
 
-    private static func label(bold: Bool = false) -> NSTextField {
+    static func label(bold: Bool = false) -> NSTextField {
         let l = NSTextField(labelWithString: "")
         l.font = bold ? .systemFont(ofSize: 13, weight: .semibold) : .systemFont(ofSize: 13)
         l.textColor = bold ? Look.text : Look.dim
@@ -164,10 +250,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     /// The space above the text is 14% of the window, and the last line can come up to 60% from the top.
+    /// In Focus, both are half of the window: the first and the last line can be in the middle too.
     @objc private func resized() {
-        let h = scroll.contentSize.height
-        editor.topSpace = (h * 0.14).rounded()
-        editor.bottomSpace = (h * 0.40).rounded()
+        let h = scroll.contentSize.height, focus = editor.focusMode != .off
+        editor.topSpace = (h * (focus ? 0.5 : 0.14)).rounded()
+        editor.bottomSpace = (h * (focus ? 0.5 : 0.40)).rounded()
     }
 
     private func showEmpty() {
@@ -188,6 +275,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         default: NSApp.appearance = nil
         }
+        let focus = FocusMode(rawValue: defaults.string(forKey: "focus") ?? "") ?? .off
+        if focus != editor.focusMode {
+            // the text stays where it is on the screen when the space above it changes; then the caret line moves to the middle
+            let clip = scroll.contentView, was = editor.caretLineRect().map { $0.midY - clip.bounds.origin.y }
+            editor.focusMode = focus
+            resized()
+            editor.layoutSubtreeIfNeeded()
+            if let was, let now = editor.caretLineRect() { smooth.go(to: now.midY - was, animated: false) }
+            if focus != .off { editor.centerCaret() }
+        }
+        focusButton.title = focus == .off ? "Focus" : "Focus: \(focus.rawValue)"
+        focusButton.contentTintColor = focus == .off ? Look.dim : Look.accent
         editor.tracking = defaults.bool(forKey: "track")
         trackButton.title = editor.tracking ? "Tracking changes" : "Track changes"
         trackButton.contentTintColor = editor.tracking ? Look.deleted : Look.dim
@@ -216,6 +315,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         say(editor.tracking ? "Track changes is on: your edits show as changes" : "Track changes is off")
     }
 
+    @objc func nextFocus(_ sender: Any?) {
+        defaults.set(editor.focusMode.next.rawValue, forKey: "focus")
+        applySettings()
+    }
+
     @objc func biggerText(_ sender: Any?) { textSize(1) }
     @objc func smallerText(_ sender: Any?) { textSize(-1) }
     @objc func defaultText(_ sender: Any?) { textSize(0) }
@@ -235,17 +339,34 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @objc func acceptChange(_ sender: Any?) { decide(accept: true) }
     @objc func rejectChange(_ sender: Any?) { decide(accept: false) }
     private func decide(accept: Bool) {
+        if mode == .review { return decideAndGo(accept) }
         if !editor.decide(editor.changeRanges(), accept: accept) { say("Put the caret in a tracked change first") }
         else { editor.selectChange(forward: true) }
     }
-    @objc func acceptAll(_ sender: Any?) { editor.decide(Tracking.changes(in: editor.store), accept: true) }
-    @objc func rejectAll(_ sender: Any?) { editor.decide(Tracking.changes(in: editor.store), accept: false) }
-    @objc func nextChange(_ sender: Any?) { if !editor.selectChange(forward: true) { say("No more changes after this point") } }
-    @objc func previousChange(_ sender: Any?) { if !editor.selectChange(forward: false) { say("No changes before this point") } }
+    @objc func acceptAll(_ sender: Any?) {
+        if mode == .review { return finishReview(.accept) }
+        editor.decide(Tracking.changes(in: editor.store), accept: true)
+    }
+    @objc func rejectAll(_ sender: Any?) {
+        if mode == .review { return finishReview(.reject) }
+        editor.decide(Tracking.changes(in: editor.store), accept: false)
+    }
+    @objc func nextChange(_ sender: Any?) {
+        if mode == .review { return goToChange(true) }
+        if !editor.selectChange(forward: true) { say("No more changes after this point") }
+    }
+    @objc func previousChange(_ sender: Any?) {
+        if mode == .review { return goToChange(false) }
+        if !editor.selectChange(forward: false) { say("No changes before this point") }
+    }
 
     // MARK: the file
 
-    @objc private func textChanged() {
+    @objc func selectionChanged() {
+        updateSelectionButton()
+    }
+
+    @objc func textChanged() {
         countTimer?.invalidate()  // the counts come when you stop for a moment: they are slow in a long text
         countTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in self?.updateCounts() }
         guard url != nil else { return }
@@ -253,33 +374,39 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         saveTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { [weak self] _ in self?.save() }
     }
 
-    private func updateCounts() {
-        let text = Format.finalText(editor.store)
+    func updateCounts() {
+        let text = mode == .review ? Format.plain(Format.splitLog(lastText ?? "").body) : Format.finalText(editor.store)
         var n = 0
         text.enumerateSubstrings(in: text.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in n += 1 }
         words.stringValue = n == 1 ? "1 word" : "\(n) words"
-        let changes = Tracking.changes(in: editor.store).count
+        renderComments()
+        let changes = mode == .review ? 0 : Tracking.changes(in: editor.store).count
         changeBar.isHidden = changes == 0
         changeCount.stringValue = changes == 1 ? "1 tracked change" : "\(changes) tracked changes"
     }
 
     func save() {
         saveTimer?.invalidate()
-        guard let url, editor.isEditable else { return }
+        guard let url, mode == .write, editor.isEditable else { return }
         let text = Format.serialize(editor.store, log: log)
         guard text != lastText else { return }
         // never write over a change that another app (Claude, for example) made since this app read the file
         if let disk = try? String(contentsOf: url, encoding: .utf8), disk != lastText {
-            takeDiskVersion(disk, of: url)
+            lastText = disk
+            lastDate = Self.date(url)
+            show(disk)
+            keepMine(text, "The file changed while you were typing. Your version is kept.")
             return
         }
         do {
             try Self.write(text, to: url)
             lastText = text
             lastDate = Self.date(url)
+            setBaseline(text)
             say("Saved")
         } catch {
-            say("Cannot save: \(error.localizedDescription)", loud: true)
+            keepMine(text, "Save failed: \(error.localizedDescription.replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression)). Your text is kept as a backup.")
+            say("Cannot save", loud: true)
         }
     }
 
@@ -307,14 +434,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         url = u
         lastText = text
         lastDate = Self.date(u)
-        let doc = Format.parse(text)
-        log = doc.log
         empty.isHidden = true
-        editor.isEditable = true
-        editor.load(doc.text)
-        let at = min(defaults.integer(forKey: "place:" + u.path), editor.store.length)
-        editor.setSelectedRange(NSRange(location: at, length: 0))
-        editor.scrollRangeToVisible(editor.selectedRange())
+        banner.hide()
+        let stored = Store.baseline(u)
+        setBaseline(stored ?? text)
+        mode = .write
+        show(text)
+        showSidebar(nil)  // each file opens for writing: comments show only when you ask
+        if mode == .write {
+            let at = min(defaults.integer(forKey: "place:" + u.path), editor.store.length)
+            editor.setSelectedRange(NSRange(location: at, length: 0))
+            editor.scrollRangeToVisible(editor.selectedRange())
+        } else {
+            smooth.go(to: -scroll.contentInsets.top, animated: false)
+        }
+        checkBackup(text)
         window.title = u.lastPathComponent
         window.representedURL = u
         name.stringValue = u.deletingPathExtension().lastPathComponent
@@ -327,30 +461,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     private func rememberPlace() {
-        if let url, let editor { defaults.set(editor.selectedRange().location, forKey: "place:" + url.path) }
+        if let url, let editor, mode == .write { defaults.set(editor.selectedRange().location, forKey: "place:" + url.path) }
     }
 
-    /// Another app (Claude, git, a sync service) changed the file: the editor shows the new text.
-    /// It is one step for undo, so ⌘Z brings back the text from before.
+    /// Another app (Claude, git, a sync service) changed the file: you review the changes.
+    /// If you typed in the meantime and it is not saved, your version is kept, and the banner offers it.
     private func checkDisk() {
         guard let url else { return }
         guard let d = Self.date(url) else { say("The file is not there any more. Your text is safe here until you close the window.", loud: true); return }
         guard d != lastDate else { return }
         lastDate = d
         guard let text = try? String(contentsOf: url, encoding: .utf8), text != lastText else { return }
-        takeDiskVersion(text, of: url)
-    }
-
-    /// The editor shows the text of the file, in one step for undo: ⌘Z brings back the text from before.
-    private func takeDiskVersion(_ text: String, of url: URL) {
+        let mine = mode == .write ? Format.serialize(editor.store, log: log) : nil
+        let conflict = mine != nil && mine != lastText
         saveTimer?.invalidate()
         lastText = text
-        lastDate = Self.date(url)
-        let doc = Format.parse(text)
-        log = doc.log
-        editor.replaceAll(with: doc.text)
-        updateCounts()
-        say("The file changed on disk: this is the new text. ⌘Z shows the text from before.")
+        show(text)
+        if conflict, let mine { keepMine(mine, "The file changed while you were typing. Your version is kept.") }
     }
 
     @objc func openDocument(_ sender: Any?) {
@@ -417,6 +544,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     // MARK: messages
 
+    var canAskClaude: Bool { false }
+    func askComment(_ thread: CommentThread) {}
+    func showChat() {}
+
     func say(_ text: String, loud: Bool = false) {
         status.stringValue = text
         status.textColor = loud ? Look.deleted : Look.dim
@@ -431,6 +562,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(toggleTracking(_:)): item.state = editor.tracking ? .on : .off
+        case #selector(nextFocus(_:)): item.state = editor.focusMode != .off ? .on : .off
+        case #selector(toggleComments(_:)): item.state = sidebarOpen && sidebar.tab == .comments ? .on : .off
+        case #selector(addComment(_:)): return mode == .write && url != nil
         case #selector(chooseFont(_:)): item.state = item.representedObject as? String == defaults.string(forKey: "font") ? .on : .off
         case #selector(chooseTheme(_:)): item.state = item.representedObject as? String == defaults.string(forKey: "theme") ? .on : .off
         case #selector(acceptChange(_:)), #selector(rejectChange(_:)): return !editor.changeRanges().isEmpty
@@ -533,6 +667,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                           item("Same as macOS", #selector(chooseTheme(_:)), value: "")]),
         ])
         _ = menu("Review", [
+            item("Add Comment", #selector(addComment(_:)), "m", [.command, .option]),
+            .separator(),
             item("Track Changes", #selector(toggleTracking(_:)), "e", [.command, .shift]),
             .separator(),
             item("Accept Change", #selector(acceptChange(_:)), "a", [.command, .option]),
@@ -543,10 +679,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             item("Accept All Changes", #selector(acceptAll(_:))),
             item("Reject All Changes", #selector(rejectAll(_:))),
         ])
+        _ = menu("View", [
+            item("Show or Hide Comments", #selector(toggleComments(_:)), "c", [.command, .option]),
+            .separator(),
+            item("Focus: Off, Sentence, Paragraph", #selector(nextFocus(_:)), "d"),
+            .separator(),
+            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+        ])
         let windowMenu = menu("Window", [
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Zoom", #selector(NSWindow.performZoom(_:))),
-            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])
         NSApp.windowsMenu = windowMenu
         _ = menu("Help", [item("Redline Help", #selector(openHelp(_:)))])

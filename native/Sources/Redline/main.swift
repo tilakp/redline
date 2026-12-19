@@ -31,6 +31,18 @@ if args.count > 2, args[1] == "--roundtrip" || args[1] == "--dump" {
     exit(bad == 0 ? 0 : 1)
 }
 
+//   Redline --diff <cases.json> <out.json>   the word diff of each [old, new] pair, to compare with the web editor
+if args.count == 4, args[1] == "--diff" {
+    let data = try! Data(contentsOf: URL(fileURLWithPath: args[2]))
+    let cases = try! JSONSerialization.jsonObject(with: data) as! [[String]]
+    let out: [[String: Any]] = cases.map { c in
+        ["segs": Diff.segments(c[0], c[1]).map { s -> [String: String] in s.eq.map { ["eq": $0] } ?? ["del": s.del, "ins": s.ins] },
+         "cmp": Diff.compareMarkup(c[0], c[1])]
+    }
+    try! JSONSerialization.data(withJSONObject: out).write(to: URL(fileURLWithPath: args[3]))
+    exit(0)
+}
+
 let app = NSApplication.shared
 let controller = AppController()
 app.delegate = controller

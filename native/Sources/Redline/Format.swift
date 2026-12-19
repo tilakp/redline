@@ -70,7 +70,15 @@ enum Format {
 
     static func pinText(_ thread: CommentThread) -> NSAttributedString { NSAttributedString(string: pin, attributes: [.pin: thread]) }
 
-    private static func commentList(_ s: String) -> [String] {
+    /// Raw text as it reads: no comments, and tracked changes accepted (plain() in the web editor).
+    static func plain(_ raw: String) -> String {
+        let ns = NSMutableString(string: raw)
+        comments.replaceMatches(in: ns, range: NSRange(location: 0, length: ns.length), withTemplate: "$1")
+        changes.replaceMatches(in: ns, range: NSRange(location: 0, length: ns.length), withTemplate: "$1")
+        return ns as String
+    }
+
+    static func commentList(_ s: String) -> [String] {
         let ns = s as NSString
         return oneComment.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) }
     }
@@ -117,6 +125,53 @@ enum Format {
     }
 
     static func commentText(_ cs: [String]) -> String { cs.map { "{>>" + $0 + "<<}" }.joined() }
+
+    // MARK: the log of resolved comments
+
+    struct Resolved {
+        var quote = "", thread: [String] = [], by = "?", date = ""
+    }
+
+    /// One line of the log: a JSON object, as JSON.stringify makes it in the web editor (same key order, same escapes).
+    static func logLine(_ e: Resolved) -> String {
+        "{\"quote\":\(json(e.quote)),\"thread\":[\(e.thread.map(json).joined(separator: ","))],\"by\":\(json(e.by)),\"date\":\(json(e.date))}"
+            .replacingOccurrences(of: "-->", with: "--\\u003e")  // the line must not end the HTML comment
+    }
+
+    static func parseLogLine(_ line: String) -> Resolved {
+        guard let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else {
+            return Resolved(quote: "", thread: [line], by: "?", date: "")
+        }
+        return Resolved(quote: o["quote"] as? String ?? "", thread: o["thread"] as? [String] ?? [],
+                        by: o["by"] as? String ?? "?", date: o["date"] as? String ?? "")
+    }
+
+    /// A JSON string, as JSON.stringify writes it: only quotes, backslashes and control characters are escaped.
+    static func json(_ s: String) -> String {
+        var out = "\""
+        for u in s.unicodeScalars {
+            switch u {
+            case "\"": out += "\\\""
+            case "\\": out += "\\\\"
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            case "\u{08}": out += "\\b"
+            case "\u{0C}": out += "\\f"
+            case _ where u.value < 0x20: out += String(format: "\\u%04x", u.value)
+            default: out.unicodeScalars.append(u)
+            }
+        }
+        return out + "\""
+    }
+
+    /// The date of today, as the web editor writes it: YYYY-MM-DD in local time.
+    static func today() -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date())
+    }
 
     private static func tracked(_ s: NSAttributedString, _ range: NSRange) -> String {
         var out = ""

@@ -20,6 +20,20 @@ final class EditorView: NSTextView, NSTextViewDelegate {
     private var ownEdit = false        // a change that this class makes itself: no check
     private var typing = false         // in insertText or setMarkedText: the typing attributes give the new text its look
     private var keepThread: CommentThread?    // new text that takes the place of highlighted text stays in the highlight
+    /// Focus: the sentence or the paragraph of the caret is at full strength, and the caret line stays in the middle.
+    var focusMode = FocusMode.off {
+        didSet { updateFocus(); if focusMode != .off { centerCaret() } }
+    }
+    /// Moves the page softly (the app sets it).
+    var smooth: SmoothScroll?
+    /// The app's part: a comment changed; the mouse is over a character (nil: over no text); a click on a character.
+    var commentsChanged: () -> Void = {}
+    var hovered: (Int?) -> Void = { _ in }
+    var clicked: (Int) -> Void = { _ in }
+    /// The highlights and the ✱ show only when the comments are open, as in the web editor.
+    var showComments = true { didSet { if showComments != oldValue { paint() } } }
+    private var centerTimer: Timer?
+
     private enum Way { case none, back, forward }
     private var way = Way.none         // the direction of a delete key, for the place of the caret after it
     private var stepping = false       // an arrow key moves the caret: it steps over deleted text
@@ -115,11 +129,12 @@ final class EditorView: NSTextView, NSTextViewDelegate {
         guard let font = base[.font] as? NSFont else { return }
         let small = NSFont(descriptor: font.fontDescriptor, size: font.pointSize * 0.8) ?? font
         t.enumerateAttribute(.pin, in: all) { v, r, _ in if v != nil { t.addAttribute(.font, value: small, range: r) } }
+        t.enumerateAttribute(.reviewPin, in: all) { v, r, _ in if v != nil { t.addAttribute(.font, value: small, range: r) } }
     }
 
     func paint() {
         guard let lm = layoutManager, !hasMarkedText() else { return }
-        Look.paint(lm, store)
+        Look.paint(lm, store, comments: showComments)
     }
 
     /// One key press can change the text more than one time: the colors come one time, after the key press.
@@ -129,9 +144,86 @@ final class EditorView: NSTextView, NSTextViewDelegate {
         guard !paintSoon else { return }
         paintSoon = true
         DispatchQueue.main.async { [weak self] in
-            self?.paintSoon = false
-            self?.paint()
+            guard let self else { return }
+            self.paintSoon = false
+            self.paint()
+            self.updateFocus()
+            if self.focusMode != .off { self.centerCaret() }
         }
+    }
+
+    // MARK: focus
+
+    private var pageLayout: PageLayoutManager? { layoutManager as? PageLayoutManager }
+
+    /// The new range at full strength. Only the old and the new range are drawn again, not the whole page.
+    func updateFocus() {
+        guard let lm = pageLayout else { return }
+        let new = hasMarkedText() ? lm.focus : isEditable ? Focus.range(in: store, caret: selectedRange().location, mode: focusMode) : nil
+        let old = lm.focus
+        guard new != old else { return }
+        lm.focus = new
+        if let old, new != nil { lm.invalidateDisplay(forCharacterRange: old) } else { needsDisplay = true }
+        if let new { lm.invalidateDisplay(forCharacterRange: new) }
+    }
+
+    /// The line of the caret, in the coordinates of this view.
+    func caretLineRect() -> NSRect? {
+        guard let lm = layoutManager, let tc = textContainer else { return nil }
+        let c = selectedRange().location
+        lm.ensureLayout(for: tc)
+        var r: NSRect
+        if c >= store.length, lm.extraLineFragmentTextContainer != nil {
+            r = lm.extraLineFragmentRect
+        } else if store.length > 0 {
+            r = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: min(c, store.length - 1)), effectiveRange: nil)
+        } else { return nil }
+        r.origin.x += textContainerOrigin.x
+        r.origin.y += textContainerOrigin.y
+        return r
+    }
+
+    /// Puts the line of the caret in the middle of the window, with a soft movement.
+    func centerCaret(animated: Bool = true) {
+        centerTimer?.invalidate()
+        guard let smooth, let clip = enclosingScrollView?.contentView, let r = caretLineRect() else { return }
+        smooth.go(to: (r.midY - clip.bounds.height / 2).rounded(), animated: animated && window?.isVisible == true)
+    }
+
+    /// A click puts its line in the middle too, after the time of a double click. Not for a selection, and not when you scroll.
+    override func mouseDown(with event: NSEvent) {
+        centerTimer?.invalidate()
+        let at = characterIndex(at: convert(event.locationInWindow, from: nil))
+        super.mouseDown(with: event)
+        if let at, selectedRange().length == 0 { clicked(at) }
+        guard focusMode != .off else { return }
+        centerTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
+            guard let self, self.selectedRange().length == 0 else { return }
+            self.centerCaret()
+        }
+    }
+
+    func stopCentering() { centerTimer?.invalidate() }
+
+    // MARK: the mouse over the text
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for t in trackingAreas where t.owner === self && t.options.contains(.mouseMoved) { removeTrackingArea(t) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let p = convert(event.locationInWindow, from: nil)
+        if subviews.contains(where: { !$0.isHidden && $0.frame.contains(p) }) { return }  // over a box on the text
+        hovered(characterIndex(at: p))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        hovered(nil)
     }
 
     // MARK: one check for all changes
@@ -172,7 +264,7 @@ final class EditorView: NSTextView, NSTextViewDelegate {
     }
 
     /// Changes a range as one step that undo can take back.
-    private func replace(_ range: NSRange, with text: NSAttributedString, caret: Int) {
+    func replace(_ range: NSRange, with text: NSAttributedString, caret: Int) {
         ownEdit = true
         defer { ownEdit = false }
         breakUndoCoalescing()
@@ -281,10 +373,14 @@ final class EditorView: NSTextView, NSTextViewDelegate {
     override func moveWordBackward(_ sender: Any?) { step { super.moveWordBackward(sender) } }
     override func moveWordForward(_ sender: Any?) { step { super.moveWordForward(sender) } }
 
+    override func moveUp(_ sender: Any?) { super.moveUp(sender); if focusMode != .off { centerCaret() } }
+    override func moveDown(_ sender: Any?) { super.moveDown(sender); if focusMode != .off { centerCaret() } }
+
     private func step(_ body: () -> Void) {
         stepping = true
         defer { stepping = false }
         body()
+        if focusMode != .off { centerCaret() }
     }
 
     // MARK: the caret and the typing attributes
@@ -300,6 +396,7 @@ final class EditorView: NSTextView, NSTextViewDelegate {
     func textViewDidChangeSelection(_ notification: Notification) {
         if !typing && !ownEdit { keepThread = nil }
         sanitizeTyping()
+        if !ownEdit { updateFocus() }
     }
 
     func textView(_ view: NSTextView, shouldChangeTypingAttributes old: [String: Any],
@@ -393,8 +490,55 @@ final class EditorView: NSTextView, NSTextViewDelegate {
 }
 
 /// Highlights have their color behind the letters only, with round corners (as the web editor's mark),
-/// not across the whole height of the line.
+/// not across the whole height of the line. In Focus, the text outside `focus` is drawn with less alpha.
 final class PageLayoutManager: NSLayoutManager {
+    var focus: NSRange?
+    /// A comment that has an outline: the mouse is over it or over its thread in the side bar.
+    var active: NSRange? {
+        didSet {
+            if let o = oldValue { invalidateDisplay(forCharacterRange: o) }
+            if let a = active { invalidateDisplay(forCharacterRange: a) }
+        }
+    }
+    /// The strength of dim text: the web editor mixes 25% of the text color into the page color.
+    static let dimAlpha: CGFloat = 0.25
+
+    /// Calls draw for the parts of a glyph range: the part in focus at full strength, the others dim.
+    private func inParts(_ glyphs: NSRange, _ draw: (NSRange) -> Void) {
+        guard let f = focus, let ctx = NSGraphicsContext.current?.cgContext else { return draw(glyphs) }
+        let fg = glyphRange(forCharacterRange: f, actualCharacterRange: nil)
+        let parts = [NSRange(location: glyphs.location, length: max(0, min(NSMaxRange(glyphs), fg.location) - glyphs.location)),
+                     NSIntersectionRange(glyphs, fg),
+                     NSRange(location: max(glyphs.location, NSMaxRange(fg)), length: max(0, NSMaxRange(glyphs) - max(glyphs.location, NSMaxRange(fg))))]
+        for (i, p) in parts.enumerated() where p.length > 0 {
+            if i == 1 { draw(p); continue }
+            ctx.saveGState()
+            ctx.setAlpha(Self.dimAlpha)
+            draw(p)
+            ctx.restoreGState()
+        }
+    }
+
+    override func drawGlyphs(forGlyphRange glyphs: NSRange, at origin: NSPoint) {
+        inParts(glyphs) { super.drawGlyphs(forGlyphRange: $0, at: origin) }
+    }
+
+    override func drawBackground(forGlyphRange glyphs: NSRange, at origin: NSPoint) {
+        inParts(glyphs) { super.drawBackground(forGlyphRange: $0, at: origin) }
+        guard let a = active, let tc = textContainers.first, let storage = textStorage, NSMaxRange(a) <= storage.length else { return }
+        let g = glyphRange(forCharacterRange: a, actualCharacterRange: nil)
+        guard NSIntersectionRange(g, glyphs).length > 0 || g.length == 0,
+              let font = storage.attribute(.font, at: a.location, effectiveRange: nil) as? NSFont else { return }
+        let h = (font.ascender - font.descender + 4).rounded()
+        Look.accent.setStroke()
+        enumerateEnclosingRects(forGlyphRange: g, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: tc) { r, _ in
+            let box = r.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -1, dy: max(0, (r.height - h) / 2) - 1)
+            let p = NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3)
+            p.lineWidth = 2
+            p.stroke()
+        }
+    }
+
     override func fillBackgroundRectArray(_ rects: UnsafePointer<NSRect>, count: Int, forCharacterRange range: NSRange, color: NSColor) {
         guard color == Look.highlight, let storage = textStorage, range.location < storage.length,
               let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else {

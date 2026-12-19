@@ -16,6 +16,10 @@ enum Look {
     static let highlight = color(0xfff1a8, 0x5a4d12)
     static let inserted = color(0x1f8f4e, 0x6fd39a)
     static let deleted = color(0xc0392b, 0xf08b80)
+    static let insertedBack = color(0xdff3e6, 0x183626)
+    static let deletedBack = color(0xfbe3e0, 0x3d1f1c)
+    /// The color of boxes: a new comment, a reply, a message in the chat.
+    static let note = color(0xffffff, 0x242422)
     /// The heading text: the accent color mixed with the text color, 55 to 45.
     static let heading = NSColor(name: nil) { a in
         let dark = a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -39,6 +43,16 @@ enum Look {
         }
     }
 
+    /// The words in the side bar (comments and the chat) have the font of the text, a little smaller.
+    static func sideFont(_ name: String, size: CGFloat) -> NSFont { font(name, size: min(max(13, (size * 0.78).rounded()), 20)) }
+
+    /// A color with less alpha, for the background of a mark.
+    static func faint(_ c: NSColor, _ alpha: CGFloat) -> NSColor { NSColor(name: nil) { a in
+        var out = c
+        a.performAsCurrentDrawingAppearance { out = (c.usingColorSpace(.sRGB) ?? c).withAlphaComponent(alpha) }
+        return out
+    } }
+
     /// The text attributes that every character has: the font, the line height (1.7) and the color.
     static func base(font: NSFont) -> [NSAttributedString.Key: Any] {
         let line = (font.pointSize * 1.7).rounded()
@@ -61,7 +75,7 @@ enum Look {
                                                             .strikethroughStyle, .strikethroughColor]
 
     /// Colors the text on screen. The colors are temporary attributes of the layout manager: the text does not change.
-    static func paint(_ lm: NSLayoutManager, _ s: NSAttributedString) {
+    static func paint(_ lm: NSLayoutManager, _ s: NSAttributedString, comments: Bool = true) {
         let all = NSRange(location: 0, length: s.length)
         for k in painted { lm.removeTemporaryAttribute(k, forCharacterRange: all) }
         let ns = s.string as NSString
@@ -77,8 +91,10 @@ enum Look {
             }
         }
         s.enumerateAttributes(in: all) { a, r, _ in
-            if a[.thread] != nil { lm.addTemporaryAttribute(.backgroundColor, value: highlight, forCharacterRange: r) }
-            if a[.pin] != nil { lm.addTemporaryAttribute(.foregroundColor, value: accent, forCharacterRange: r) }
+            if a[.thread] != nil, comments { lm.addTemporaryAttribute(.backgroundColor, value: highlight, forCharacterRange: r) }
+            if a[.pin] != nil { lm.addTemporaryAttribute(.foregroundColor, value: comments ? accent : dim, forCharacterRange: r) }
+            if a[.reviewHL] != nil { lm.addTemporaryAttribute(.backgroundColor, value: highlight, forCharacterRange: r) }
+            if a[.reviewPin] != nil { lm.addTemporaryAttribute(.foregroundColor, value: accent, forCharacterRange: r) }
             switch a[.change] as? String {  // a change keeps its own color
             case "ins":
                 lm.addTemporaryAttributes([.foregroundColor: inserted, .underlineStyle: NSUnderlineStyle.single.rawValue,
@@ -86,6 +102,17 @@ enum Look {
             case "del":
                 lm.addTemporaryAttributes([.foregroundColor: deleted, .strikethroughStyle: NSUnderlineStyle.single.rawValue,
                                            .strikethroughColor: deleted], forCharacterRange: r)
+            default: break
+            }
+            // a change of a review: the old words in red and struck through, the new words in green
+            switch (a[.reviewSide] as? String, a[.reviewDecided] != nil) {
+            case ("del", false):
+                lm.addTemporaryAttributes([.foregroundColor: deleted, .backgroundColor: deletedBack,
+                                           .strikethroughStyle: NSUnderlineStyle.single.rawValue, .strikethroughColor: deleted], forCharacterRange: r)
+            case ("ins", false):
+                lm.addTemporaryAttributes([.foregroundColor: inserted, .backgroundColor: insertedBack], forCharacterRange: r)
+            case (_?, true):
+                lm.addTemporaryAttributes([.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: dim], forCharacterRange: r)
             default: break
             }
         }

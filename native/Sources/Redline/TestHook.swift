@@ -11,6 +11,7 @@ final class TestHook {
     private let out: URL
     private var log = ""
     private var times: [Double] = []
+    private var recorder: ScrollRecorder?
 
     init?(app: AppController) {
         let env = ProcessInfo.processInfo.environment
@@ -132,6 +133,50 @@ final class TestHook {
                 item.menu?.update()
                 log += "check \(arg): \(item.state == .on ? "on" : "off"), \(item.isEnabled ? "enabled" : "disabled")\n"
             } else { log += "no menu item: \(arg)\n" }
+        case "scrolltrack":  // records the place of the page at each screen frame, to see jumps
+            if arg == "start" {
+                recorder = ScrollRecorder(editor.enclosingScrollView!)
+            } else if let r = recorder {
+                log += r.report(arg) + "\n"
+                recorder = nil
+            }
+        case "focusinfo":  // the text in focus, and how far the caret line is from the middle of the window
+            let lm = editor.layoutManager as! PageLayoutManager
+            let text = lm.focus.map { Format.serialize(editor.store.attributedSubstring(from: $0), log: []) } ?? "(none)"
+            let clip = editor.enclosingScrollView!.contentView
+            let off = editor.caretLineRect().map { $0.midY - clip.bounds.midY } ?? .nan
+            log += "\(arg): focus \(text.debugDescription), caret line \(Int(off.rounded())) pt from the middle\n"
+        case "press":  // press <title> [n]: clicks the n-th visible button with this title (the first if no n)
+            var words = arg.split(separator: " ").map(String.init)
+            let n = words.count > 1 ? Int(words.last!) : nil
+            if n != nil { words.removeLast() }
+            let title = words.joined(separator: " ")
+            func buttons(_ v: NSView) -> [NSButton] {
+                (v.isHidden ? [] : [v as? NSButton].compactMap { $0 }.filter { $0.title == title }) + (v.isHidden ? [] : v.subviews.flatMap(buttons))
+            }
+            let all = buttons(app.window.contentView!)
+            if let b = all.dropFirst((n ?? 1) - 1).first { b.performClick(nil) } else { log += "no button: \(title)\n" }
+        case "sidebar":  // the text of the side bar list
+            func texts(_ v: NSView) -> [String] {
+                if v.isHidden { return [] }
+                if let t = v as? NSTextView { return [t.string] }
+                if let l = v as? NSTextField { return [l.stringValue] }
+                return v.subviews.flatMap(texts)
+            }
+            log += "\(arg): " + texts(app.sidebar.list).joined(separator: " | ") + "\n"
+        case "responder":
+            let r = app.window.firstResponder
+            log += "\(arg): first responder \(r.map { String(describing: type(of: $0)) } ?? "none")\n"
+        case "hover", "click":  // hover <words> / click <words>: the mouse over (or a click on) the first character of the words
+            let r = (editor.store.string as NSString).range(of: arg)
+            if r.location == NSNotFound { log += "not found: \(arg)\n"; break }
+            if cmd == "hover" { app.hoveredText(r.location) } else { app.clickedText(r.location) }
+        case "state":  // the mode, the words of the top bars and of the banner
+            let bars = [app.reviewBar.isHidden ? nil : app.reviewCount.stringValue, app.changeBar.isHidden ? nil : "tracked bar",
+                        app.banner.isHidden ? nil : "banner: " + app.banner.message, app.popup.isHidden ? nil : "popup"].compactMap { $0 }
+            log += "\(arg): \(app.mode) | " + bars.joined(separator: " | ") + "\n"
+        case "text":  // the text of the editor as it is on the screen (in a review: old and new words)
+            log += "\(arg): " + editor.store.string.debugDescription + "\n"
         case "quit": steps = []
         default: log += "unknown step: \(line)\n"
         }
@@ -139,6 +184,26 @@ final class TestHook {
     }
 
     private func fn(_ c: Int) -> String { String(Character(UnicodeScalar(c)!)) }
+
+    /// The place of the page at each frame of the screen.
+    private final class ScrollRecorder: NSObject {
+        private let scroll: NSScrollView
+        private var link: CADisplayLink?
+        private var ys: [CGFloat] = []
+        init(_ scroll: NSScrollView) {
+            self.scroll = scroll
+            super.init()
+            link = scroll.displayLink(target: self, selector: #selector(frame))
+            link?.add(to: .main, forMode: .common)
+        }
+        @objc private func frame() { ys.append(scroll.contentView.bounds.origin.y) }
+        func report(_ label: String) -> String {
+            link?.invalidate()
+            let steps = zip(ys.dropFirst(), ys).map { abs($0 - $1) }.filter { $0 > 0 }
+            return String(format: "\(label): %d frames, %d with movement, %.0f pt in all, %.1f pt at most in one frame",
+                          ys.count, steps.count, steps.reduce(0, +), steps.max() ?? 0)
+        }
+    }
 
 
     private func event(_ chars: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags = []) -> NSEvent {
