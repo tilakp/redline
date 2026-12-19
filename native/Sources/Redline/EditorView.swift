@@ -35,6 +35,19 @@ final class EditorView: NSTextView, NSTextViewDelegate {
     var showComments = true { didSet { if showComments != oldValue { paint() } } }
     /// Style check and syntax highlight (the app sets them; nil: off). They use the text that you see, without deleted text.
     var styleCheck: StyleCheck.Checker? { didSet { if styleCheck !== oldValue { paint() } } }
+    /// The sentence that Read aloud reads.
+    var speaking: NSRange? { didSet { if speaking != oldValue { paint() } } }
+    /// Preview final: the text as it reads when all changes are accepted. Deleted text is hidden, and new text has no color.
+    var previewing = false {
+        didSet {
+            guard previewing != oldValue, let lm = pageLayout else { return }
+            lm.hideDeleted = previewing
+            let all = NSRange(location: 0, length: store.length)
+            lm.invalidateGlyphs(forCharacterRange: all, changeInLength: 0, actualCharacterRange: nil)
+            lm.invalidateLayout(forCharacterRange: all, actualCharacterRange: nil)
+            paint()
+        }
+    }
     var syntax: Syntax? {
         didSet {
             guard syntax !== oldValue else { return }
@@ -161,8 +174,9 @@ final class EditorView: NSTextView, NSTextViewDelegate {
         guard let lm = layoutManager, !hasMarkedText() else { return }
         let v = styleCheck != nil || syntax != nil ? Visible(store) : nil
         paintSyntax(v)
-        Look.paint(lm, store, comments: showComments)
+        Look.paint(lm, store, comments: showComments, changes: !previewing)
         paintStyle(lm, v)
+        if let r = speaking, NSMaxRange(r) <= store.length { lm.addTemporaryAttribute(.backgroundColor, value: Look.speak, forCharacterRange: r) }
     }
 
     /// The colors of syntax highlight go to the layout manager, which uses them only for the text that it draws
@@ -454,6 +468,14 @@ final class EditorView: NSTextView, NSTextViewDelegate {
 
     // MARK: the caret and the typing attributes
 
+    /// Deleted text gets no spelling marks: it goes away, and with new text next to it ("late" and "ready") it is not one word.
+    func textView(_ view: NSTextView, shouldSetSpellingState value: Int, range: NSRange) -> Int {
+        guard value != 0, NSMaxRange(range) <= store.length else { return value }
+        var deleted = false
+        store.enumerateAttribute(.change, in: range) { v, _, stop in if v as? String == "del" { deleted = true; stop.pointee = true } }
+        return deleted ? 0 : value
+    }
+
     /// The caret never stops inside deleted text. An arrow key steps over it; a click goes to the nearer edge.
     func textView(_ view: NSTextView, willChangeSelectionFromCharacterRange old: NSRange, toCharacterRange new: NSRange) -> NSRange {
         guard new.length == 0, let run = Tracking.deletedRun(around: new.location, in: store) else { return new }
@@ -594,18 +616,6 @@ final class EditorView: NSTextView, NSTextViewDelegate {
         replace(whole, with: text, caret: whole.location + text.length)
         return true
     }
-
-    /// Selects the next (or the previous) change after the selection. Returns false when there is none.
-    @discardableResult
-    func selectChange(forward: Bool) -> Bool {
-        let all = Tracking.changes(in: store), sel = selectedRange()
-        let next = forward ? all.first { $0.location >= NSMaxRange(sel) && $0 != sel } ?? all.first { $0.location > sel.location }
-                           : all.last { NSMaxRange($0) <= sel.location && $0 != sel }
-        guard let next else { return false }
-        setSelectedRange(next)
-        scrollRangeToVisible(next)
-        return true
-    }
 }
 
 /// Highlights have their color behind the letters only, with round corners (as the web editor's mark),
@@ -614,12 +624,30 @@ final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     var focus: NSRange?
     /// The colors of syntax highlight: ranges in the storage, in order. All other colors cover them.
     var syntax: [(NSRange, NSColor)] = []
+    /// Preview final: deleted text has no glyphs that show.
+    var hideDeleted = false
 
     override init() {
         super.init()
         delegate = self
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// In Preview final, deleted text gets null glyphs: they take no room and do not draw. Line ends stay, so lines do not join.
+    func layoutManager(_ lm: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>, properties props: UnsafePointer<NSLayoutManager.GlyphProperty>,
+                       characterIndexes chars: UnsafePointer<Int>, font: NSFont, forGlyphRange range: NSRange) -> Int {
+        guard hideDeleted, let s = textStorage, range.length > 0 else { return 0 }
+        let own = UnsafeMutablePointer<NSLayoutManager.GlyphProperty>.allocate(capacity: range.length)
+        defer { own.deallocate() }
+        var hidden = false
+        for i in 0..<range.length {
+            own[i] = props[i]
+            if !props[i].contains(.controlCharacter), s.attribute(.change, at: chars[i], effectiveRange: nil) as? String == "del" { own[i] = .null; hidden = true }
+        }
+        guard hidden else { return 0 }
+        lm.setGlyphs(glyphs, properties: own, characterIndexes: chars, font: font, forGlyphRange: range)
+        return range.length
+    }
 
     /// Adds the color of syntax highlight to the text that is drawn, where no other color is.
     func layoutManager(_ lm: NSLayoutManager, shouldUseTemporaryAttributes attrs: [NSAttributedString.Key: Any], forDrawingToScreen toScreen: Bool,
@@ -689,7 +717,7 @@ final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
 
     /// A highlight and the shade of a long sentence are drawn by drawBands.
     override func fillBackgroundRectArray(_ rects: UnsafePointer<NSRect>, count: Int, forCharacterRange range: NSRange, color: NSColor) {
-        if color == Look.highlight || color == Look.shade { return }
+        if color == Look.highlight || color == Look.shade || color == Look.speak { return }
         super.fillBackgroundRectArray(rects, count: count, forCharacterRange: range, color: color)
     }
 
@@ -703,9 +731,9 @@ final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             var run = NSRange()
             let color = temporaryAttribute(.backgroundColor, atCharacterIndex: i, longestEffectiveRange: &run, in: chars) as? NSColor
             defer { i = max(NSMaxRange(run), i + 1) }
-            guard let color, color == Look.highlight || color == Look.shade,
+            guard let color, color == Look.highlight || color == Look.shade || color == Look.speak,
                   let font = storage.attribute(.font, at: run.location, effectiveRange: nil) as? NSFont else { continue }
-            let h = (font.ascender - font.descender + 4).rounded(), corner: CGFloat = color == Look.highlight ? 2 : 0  // a long sentence: a plain band
+            let h = (font.ascender - font.descender + 4).rounded(), corner: CGFloat = color == Look.shade ? 0 : 2  // a long sentence: a plain band
             color.setFill()
             lineRects(glyphRange(forCharacterRange: run, actualCharacterRange: nil), in: tc) { r in
                 let box = r.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0, dy: max(0, (r.height - h) / 2))

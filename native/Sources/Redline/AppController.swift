@@ -10,13 +10,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     enum Mode { case write, review, rewrite }
     /// write: you edit the text. review: you decide on Claude's changes. rewrite: you keep the new or the old text of a writing style.
-    var mode = Mode.write { didSet { updateMarks() } }
+    var mode = Mode.write { didSet { if mode != .write { setPreview(false); stopReading() }; updateMarks() } }
     var review: ReviewController?
     /// Claude or a model is working on this file.
     var busy: Bool { asking || aiBusy }
 
     // AI suggestions, writing styles and the style sheet
-    var aiBusy = false
+    var aiBusy = false { didSet { if aiBusy { setPreview(false) } } }
     var aiStopped = false
     var aiRun: AIRun?
     var rewrite: Rewrite?
@@ -33,6 +33,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var styleSetup = ""                 // the groups that are off and your words, of styleChecker
     let syntaxTags = Syntax()
     let styleTip = Tip()
+    var reader: Reader?
+    var total = (n: 0, q: 0)            // the words and questions of the text (see showWords)
+    var previewButton: NSButton!
     lazy var learn = Learn.load()
     var learning = false
     var learnRun: AIRun?
@@ -42,7 +45,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var chat = Chat()
     var chatView: ChatView!
     var askSel = ""                 // the selection that goes with the next request
-    var asking = false
+    var asking = false { didSet { if asking { setPreview(false) } } }
     var stopping = false
     var claudeProcess: Process?
     var pendingOpen: URL?           // a file to open when Claude is done
@@ -74,7 +77,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var pendingReply: (String, String)?
     var reviewItems: [(ReviewThread, ItemView)] = []
     var banner: Banner!
-    private let name = AppController.label(), status = AppController.label(), words = AppController.label()
+    private let name = AppController.label(), status = AppController.label()
+    let words = AppController.label()
     private var trackButton: NSButton!
     private var focusButton: NSButton!
     var changeBar: NSStackView!
@@ -94,7 +98,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     /// Test runs use their own settings (REDLINE_DEFAULTS) and do not go into Open Recent.
     private let env = ProcessInfo.processInfo.environment
-    private lazy var testing = env["REDLINE_DEFAULTS"] != nil
+    lazy var testing = env["REDLINE_DEFAULTS"] != nil
     lazy var defaults = env["REDLINE_DEFAULTS"].flatMap { UserDefaults(suiteName: $0) } ?? .standard
 
     // MARK: start
@@ -194,6 +198,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         styleEdit.isHidden = true
         name.lineBreakMode = .byTruncatingMiddle
         status.lineBreakMode = .byTruncatingTail
+        words.toolTip = "Click to show the time to read and the number of questions"
+        words.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(toggleCount(_:))))
         let grow = NSView()
         grow.setContentHuggingPriority(.init(1), for: .horizontal)
         let bar = NSStackView(views: [new, name, status, grow, words, trackButton, commentsButton, askButton, focusButton, styleButton, styleEdit])
@@ -210,8 +216,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         for v in [fade, bar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
 
         // the top bar: the number of tracked changes, and Accept all and Reject all
+        previewButton = button("Preview final", #selector(togglePreview(_:)), "Read the text as if all changes were accepted. Editing pauses meanwhile.")
         changeBar = NSStackView(views: [changeCount, button("Accept all", #selector(acceptAll(_:)), "Accept all tracked changes"),
-                                        button("Reject all", #selector(rejectAll(_:)), "Reject all tracked changes")])
+                                        button("Reject all", #selector(rejectAll(_:)), "Reject all tracked changes"), previewButton])
         changeBar.spacing = 8
         changeBar.translatesAutoresizingMaskIntoConstraints = false
         changeBar.isHidden = true
@@ -408,38 +415,45 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     @objc func acceptChange(_ sender: Any?) { decide(accept: true) }
     @objc func rejectChange(_ sender: Any?) { decide(accept: false) }
+    /// Decides the change at the caret and goes to the next change or comment. With no change at the caret (a comment,
+    /// or no place yet), it only goes to the next one, as in the web editor.
     private func decide(accept: Bool) {
         if mode == .review { return decideAndGo(accept) }
+        setPreview(false)
         if mode == .rewrite { return endRewrite(accept) }
-        if !decideChanges(editor.changeRanges(), accept: accept) { say("Put the caret in a tracked change first") }
-        else { editor.selectChange(forward: true) }
+        let ranges = editor.changeRanges()
+        if ranges.isEmpty || decideChanges(ranges, accept: accept) { goToItem(forward: true) }
     }
     @objc func acceptAll(_ sender: Any?) {
         if mode == .review { return finishReview(.accept) }
+        setPreview(false)  // the text can change only when it is editable
         _ = decideChanges(Tracking.changes(in: editor.store), accept: true)
     }
     @objc func rejectAll(_ sender: Any?) {
         if mode == .review { return finishReview(.reject) }
+        setPreview(false)
         _ = decideChanges(Tracking.changes(in: editor.store), accept: false)
     }
     @objc func nextChange(_ sender: Any?) {
         if mode == .review { return goToChange(true) }
-        if !editor.selectChange(forward: true) { say("No more changes after this point") }
+        goToItem(forward: true)
     }
     @objc func previousChange(_ sender: Any?) {
         if mode == .review { return goToChange(false) }
-        if !editor.selectChange(forward: false) { say("No changes before this point") }
+        goToItem(forward: false)
     }
 
     // MARK: the file
 
     @objc func selectionChanged() {
         updateSelectionButton()
+        showWords()
         trackSelection()
     }
 
     @objc func textChanged() {
         hideTip()
+        stopReading()
         countTimer?.invalidate()  // the counts come when you stop for a moment: they are slow in a long text
         countTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in self?.updateCounts() }
         guard url != nil else { return }
@@ -449,12 +463,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func updateCounts() {
         let text = mode == .review ? Format.plain(Format.splitLog(lastText ?? "").body) : Format.finalText(editor.store)
-        var n = 0
-        text.enumerateSubstrings(in: text.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in n += 1 }
-        words.stringValue = n == 1 ? "1 word" : "\(n) words"
+        total = Self.measure(text)
+        showWords()
         renderComments()
         let changes = mode == .review ? 0 : Tracking.changes(in: editor.store).count
         changeBar.isHidden = changes == 0
+        if changes == 0 { setPreview(false) }
         changeCount.stringValue = changes == 1 ? "1 tracked change" : "\(changes) tracked changes"
     }
 
@@ -643,16 +657,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         case #selector(toggleSyntax(_:)): item.state = defaults.bool(forKey: "syntax") ? .on : .off
         case #selector(toggleComments(_:)): item.state = sidebarOpen && sidebar.tab == .comments ? .on : .off
         case #selector(addComment(_:)): return mode == .write && url != nil
-        case #selector(stopClaude(_:)): return asking || aiBusy
+        case #selector(stopClaude(_:)): return asking || aiBusy || reader != nil
+        case #selector(readAloud(_:)): return reader != nil || mode == .write && url != nil
         case #selector(proofread(_:)), #selector(tighten(_:)), #selector(writingStyles(_:)), #selector(readerCheck(_:)):
             return url != nil && mode == .write && !busy
         case #selector(openAsk(_:)): return url != nil
         case #selector(chooseFont(_:)): item.state = item.representedObject as? String == defaults.string(forKey: "font") ? .on : .off
         case #selector(chooseTheme(_:)): item.state = item.representedObject as? String == defaults.string(forKey: "theme") ? .on : .off
         case #selector(acceptChange(_:)), #selector(rejectChange(_:)):  // a review has no tracked changes: it has its own
-            return mode == .review ? (review?.changeCount ?? 0) > 0 : mode == .rewrite || !editor.changeRanges().isEmpty
-        case #selector(acceptAll(_:)), #selector(rejectAll(_:)), #selector(nextChange(_:)), #selector(previousChange(_:)):
+            return mode == .review ? (review?.changeCount ?? 0) > 0 : mode == .rewrite || !navItems().isEmpty
+        case #selector(nextChange(_:)), #selector(previousChange(_:)):
+            return mode == .review ? (review?.changeCount ?? 0) > 0 : mode == .write && !navItems().isEmpty
+        case #selector(acceptAll(_:)), #selector(rejectAll(_:)):
             return mode == .review ? (review?.changeCount ?? 0) > 0 : mode == .write && !Tracking.changes(in: editor.store).isEmpty
+        case #selector(goToHeading(_:)): return mode == .write && url != nil
         default: break
         }
         return true
@@ -699,7 +717,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         recent.submenu!.delegate = self
         _ = menu("File", [
             item("New Draft", #selector(newDraft(_:)), "n"),
-            item("Open…", #selector(openDocument(_:)), "o"),
+            item("Open Draft…", #selector(openDraft(_:)), "o", [.command, .shift]),
+            item("Open File…", #selector(openDocument(_:)), "o"),
             recent,
             .separator(),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
@@ -737,10 +756,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 item("Smart Dashes", #selector(NSTextView.toggleAutomaticDashSubstitution(_:))),
                 item("Text Replacement", #selector(NSTextView.toggleAutomaticTextReplacement(_:))),
             ]),
-            sub("Speech", [
-                item("Start Speaking", #selector(NSTextView.startSpeaking(_:))),
-                item("Stop Speaking", #selector(NSTextView.stopSpeaking(_:))),
-            ]),
+            item("Read Aloud", #selector(readAloud(_:)), "l", [.command, .option]),
         ])
         _ = menu("Format", [
             item("Bold", #selector(EditorView.toggleBold(_:)), "b"),
@@ -768,16 +784,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             .separator(),
             item("Track Changes", #selector(toggleTracking(_:)), "e", [.command, .shift]),
             .separator(),
-            item("Accept Change", #selector(acceptChange(_:)), "a", [.command, .option]),
-            item("Reject Change", #selector(rejectChange(_:)), "r", [.command, .option]),
-            item("Next Change", #selector(nextChange(_:)), arrow(NSDownArrowFunctionKey), [.command, .option]),
-            item("Previous Change", #selector(previousChange(_:)), arrow(NSUpArrowFunctionKey), [.command, .option]),
+            item("Next Change or Comment", #selector(nextChange(_:)), arrow(NSDownArrowFunctionKey), [.command, .option]),
+            item("Previous Change or Comment", #selector(previousChange(_:)), arrow(NSUpArrowFunctionKey), [.command, .option]),
+            item("Accept and Move to Next", #selector(acceptChange(_:)), "a", [.command, .option]),
+            item("Reject and Move to Next", #selector(rejectChange(_:)), "r", [.command, .option]),
             .separator(),
             item("Accept All Changes", #selector(acceptAll(_:))),
             item("Reject All Changes", #selector(rejectAll(_:))),
         ])
         _ = menu("View", [
             item("Show or Hide Comments", #selector(toggleComments(_:)), "c", [.command, .option]),
+            item("Go to Heading…", #selector(goToHeading(_:)), "j"),
             .separator(),
             item("Focus: Off, Sentence, Paragraph", #selector(nextFocus(_:)), "d"),
             item("Style Check", #selector(toggleStyle(_:)), "d", [.command, .option, .shift]),

@@ -20,6 +20,8 @@ enum Look {
     static let deletedBack = color(0xfbe3e0, 0x3d1f1c)
     /// The shade of a long sentence (style check): 8% of the text color.
     static let shade = faint(text, 0.08)
+    /// The sentence that Read aloud reads: 22% of the accent color.
+    static let speak = faint(accent, 0.22)
     /// The color of boxes: a new comment, a reply, a message in the chat.
     static let note = color(0xffffff, 0x242422)
     /// The heading text: the accent color mixed with the text color, 55 to 45.
@@ -95,7 +97,8 @@ enum Look {
         return s
     }
 
-    static func paint(_ lm: NSLayoutManager, _ s: NSAttributedString, comments: Bool = true) {
+    /// changes: false in Preview final, where new text has no color (and deleted text is hidden).
+    static func paint(_ lm: NSLayoutManager, _ s: NSAttributedString, comments: Bool = true, changes: Bool = true) {
         let all = NSRange(location: 0, length: s.length)
         for k in painted { lm.removeTemporaryAttribute(k, forCharacterRange: all) }
         let ns = s.string as NSString
@@ -116,7 +119,7 @@ enum Look {
             if a[.reviewHL] != nil { lm.addTemporaryAttribute(.backgroundColor, value: highlight, forCharacterRange: r) }
             if a[.reviewPin] != nil { lm.addTemporaryAttribute(.foregroundColor, value: accent, forCharacterRange: r) }
             if a[.outside] != nil { lm.addTemporaryAttribute(.foregroundColor, value: dim, forCharacterRange: r) }
-            switch a[.change] as? String {  // a change keeps its own color
+            switch changes ? a[.change] as? String : nil {  // a change keeps its own color
             case "ins":
                 lm.addTemporaryAttributes([.foregroundColor: inserted, .underlineStyle: NSUnderlineStyle.single.rawValue,
                                            .underlineColor: inserted], forCharacterRange: r)

@@ -101,6 +101,8 @@ final class Picker: Dialog, NSTableViewDataSource, NSTableViewDelegate, NSSearch
     private let rows: [Row]
     private(set) var shown: [Row]
     private var word = ""
+    /// The first word of the search (an action can use it after the picker closed).
+    var searchWord: String { word }
 
     init(title: String, note: String, rows: [Row], search: String? = nil) {
         self.rows = rows
@@ -175,10 +177,11 @@ final class Picker: Dialog, NSTableViewDataSource, NSTableViewDelegate, NSSearch
         return s
     }
 
-    // the search: ↑ and ↓ move in the list, Return picks
+    // the search: a row shows if it has all of the words. ↑ and ↓ move in the list, Return picks
     func controlTextDidChange(_ note: Notification) {
-        word = find.stringValue.trimmingCharacters(in: .whitespaces).components(separatedBy: " ").first?.lowercased() ?? ""
-        shown = word.isEmpty ? rows : rows.filter { ($0.title + " " + $0.text).lowercased().contains(word) }
+        let words = find.stringValue.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        word = words.first ?? ""
+        shown = words.isEmpty ? rows : rows.filter { r in let t = (r.title + " " + r.text).lowercased(); return words.allSatisfy(t.contains) }
         table.reloadData()
         if !shown.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false) }
     }

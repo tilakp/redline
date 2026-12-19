@@ -4,6 +4,8 @@ import AppKit
 extension AppController {
     /// The text of the file decides: the text that you last saw (the baseline) opens for writing, another text for a review.
     func show(_ text: String) {
+        setPreview(false)
+        stopReading()
         if text == baseline { enterWrite(text) } else { enterReview(text) }
     }
 
@@ -158,7 +160,7 @@ extension AppController {
         guard let i else { return hideSoon() }
         if mode == .review, let r = review, let seg = r.change(at: i, in: editor.store) {
             showPopup(review: seg)
-        } else if mode == .write, i < editor.store.length, editor.store.attribute(.change, at: i, effectiveRange: nil) != nil,
+        } else if mode == .write, !editor.previewing, i < editor.store.length, editor.store.attribute(.change, at: i, effectiveRange: nil) != nil,
                   let range = Tracking.change(at: i, in: editor.store) {
             showPopup(tracked: range)
         } else {

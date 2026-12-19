@@ -226,8 +226,9 @@ extension AppController {
         DispatchQueue.main.async { self.open(u) }
     }
 
-    /// ⌘. stops Ask Claude (and later the AI suggestions and the voice).
+    /// ⌘. stops Ask Claude, the AI suggestions and Read aloud.
     @objc func stopClaude(_ sender: Any?) {
+        stopReading()
         if asking, let p = claudeProcess {
             stopping = true
             p.terminate()

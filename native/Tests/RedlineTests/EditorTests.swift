@@ -256,16 +256,16 @@ final class Harness {
         #expect(h.text == "We ship by spring. {++Soon.++}")
     }
 
-    @Test func nextChange() {
+    @Test func nextChangeOrComment() {  // ⌥⌘↓ and ⌥⌘↑: after the last one, the first
         let h = Harness("a {++b++} c {--d--}{++e++} f")
-        h.caret(at: 0)
-        #expect(h.editor.selectChange(forward: true))
-        #expect(h.editor.selectedRange() == NSRange(location: 2, length: 1))
-        #expect(h.editor.selectChange(forward: true))
-        #expect(h.editor.selectedRange() == NSRange(location: 6, length: 2))
-        #expect(!h.editor.selectChange(forward: true))
-        #expect(h.editor.selectChange(forward: false))
-        #expect(h.editor.selectedRange() == NSRange(location: 2, length: 1))
+        let places = Tracking.changes(in: h.editor.store).map(\.location)
+        #expect(places == [2, 6])
+        #expect(AppController.next(places, from: 0, forward: true) == 0)
+        #expect(AppController.next(places, from: 2, forward: true) == 1)
+        #expect(AppController.next(places, from: 6, forward: true) == 0)
+        #expect(AppController.next(places, from: 7, forward: false) == 1)
+        #expect(AppController.next(places, from: 6, forward: false) == 0)
+        #expect(AppController.next(places, from: 2, forward: false) == 1)
     }
 
     @Test func selectNewAndOldTextAndType() {  // F

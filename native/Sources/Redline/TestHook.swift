@@ -71,6 +71,7 @@ final class TestHook {
             case "up": key(fn(NSUpArrowFunctionKey), 126, mods.union([.function, .numericPad]))
             case "down": key(fn(NSDownArrowFunctionKey), 125, mods.union([.function, .numericPad]))
             case "return": key("\r", 36, mods)
+            case "escape": key("\u{1b}", 53, mods)
             default: log += "unknown key: \(arg)\n"
             }
         case "menu":  // a shortcut: the menu gets it as from the keyboard
@@ -184,7 +185,9 @@ final class TestHook {
             let bars = [app.reviewBar.isHidden ? nil : app.reviewCount.stringValue, app.changeBar.isHidden ? nil : "tracked bar",
                         app.rewriteBar.isHidden ? nil : "rewrite: \(app.rewriteTitle.stringValue) \(app.rewriteFacts.stringValue)",
                         app.banner.isHidden ? nil : "banner: " + app.banner.message, app.popup.isHidden ? nil : "popup" + (app.popup.reason.isEmpty ? "" : ": " + app.popup.reason),
-                        app.styleTip.isHidden ? nil : "tip: " + app.styleTip.text].compactMap { $0 }
+                        app.styleTip.isHidden ? nil : "tip: " + app.styleTip.text, app.editor.previewing ? "preview" : nil,
+                        app.editor.speaking.map { "speaking: " + (editor.store.string as NSString).substring(with: $0) },
+                        app.reader == nil ? nil : "reading", editor.isEditable ? nil : "read-only", "count: " + app.words.stringValue].compactMap { $0 }
             log += "\(arg): \(app.mode) | " + bars.joined(separator: " | ") + "\n"
         case "text":  // the text of the editor as it is on the screen (in a review: old and new words)
             log += "\(arg): " + editor.store.string.debugDescription + "\n"
@@ -199,8 +202,22 @@ final class TestHook {
             if let i = Int(arg), i < app.chat.msgs.count, let l = app.chat.msgs[i].link { app.chatLink(l) } else { log += "no link: \(arg)\n" }
             log += "link \(arg): tab \(app.sidebar.tab), \(app.activeThread.map { "active: " + $0.comments.joined(separator: " / ") } ?? "no active comment")\n"
         case "pick":  // pick <title>: a click on the row of the open picker
-            guard let p = app.picker, let i = p.shown.firstIndex(where: { $0.title == arg }) else { log += "no row: \(arg)\n"; break }
+            guard let p = app.picker, let i = p.shown.firstIndex(where: { $0.title.trimmingCharacters(in: .whitespaces) == arg }) else { log += "no row: \(arg)\n"; break }
             p.pick(i)
+        case "rows":  // the rows that the open picker shows: title (info)
+            let w = app.picker?.searchWord ?? ""
+            let rows = app.picker?.shown.map { r -> String in
+                let info = w.isEmpty ? r.info : r.show?(w) ?? r.info
+                return r.title.trimmingCharacters(in: .whitespaces) + (info.isEmpty ? "" : " (\(info))")
+            } ?? []
+            log += "\(arg): " + rows.joined(separator: " | ") + "\n"
+        case "selection":  // the selected text, or the line of the caret with | at the caret
+            let ns = editor.store.string as NSString, r = editor.selectedRange()
+            if r.length > 0 { log += "\(arg): [\(ns.substring(with: r))]\n" } else {
+                let line = ns.lineRange(for: r)
+                log += "\(arg): " + (ns.substring(with: NSRange(location: line.location, length: r.location - line.location)) + "|"
+                    + ns.substring(with: NSRange(location: r.location, length: NSMaxRange(line) - r.location))).trimmingCharacters(in: .newlines) + "\n"
+            }
         case "field":  // field <n> <text>: the text of the n-th field (or text box) of the open dialog, from 1; \n is a new line
             let words = arg.split(separator: " ", maxSplits: 1).map(String.init)
             func fields(_ v: NSView) -> [NSView] {
@@ -210,7 +227,10 @@ final class TestHook {
             let value = words.count > 1 ? words[1].replacingOccurrences(of: "\\n", with: "\n") : ""
             if let sheet = app.window.attachedSheet?.contentView, let n = Int(words[0]), n <= fields(sheet).count {
                 let f = fields(sheet)[n - 1]
-                if let t = f as? NSTextView { t.string = value } else { (f as? NSTextField)?.stringValue = value }
+                if let t = f as? NSTextView { t.string = value } else if let t = f as? NSTextField {
+                    t.stringValue = value  // as typing: the field's delegate hears of it (the search of a picker)
+                    (t.delegate as? NSControlTextEditingDelegate)?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: t))
+                }
             } else { log += "no field: \(arg)\n" }
         case "marks":  // the marks of the style check (words and reason), the button, and the first syntax colors
             let ns = editor.store.string as NSString
