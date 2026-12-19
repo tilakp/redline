@@ -1,6 +1,6 @@
 # Redline: how Claude works here
 
-The user writes drafts in Redline (`index.html`, open in Chrome). Drafts are Markdown files in the user's drafts folder,
+The user writes drafts in Redline, the Mac app in `mac/`. Drafts are Markdown files in the user's drafts folder,
 which is its own git repo. `CLAUDE.local.md` gives its path. If that file is missing, ask the user where their drafts are.
 The editor watches the open file. When Claude changes it, the editor shows a word diff and the user accepts or rejects each change.
 

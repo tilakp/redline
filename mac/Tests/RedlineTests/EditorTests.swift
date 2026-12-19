@@ -7,7 +7,7 @@ import Testing
 final class Harness {
     let window: NSWindow
     let editor: EditorView
-    static let board = NSPasteboard(name: NSPasteboard.Name("io.github.tilakp.redline.native.tests"))  // never the user's clipboard
+    static let board = NSPasteboard(name: NSPasteboard.Name("io.github.tilakp.redline.tests"))  // never the user's clipboard
 
     init(_ raw: String, tracking: Bool = true) {
         _ = NSApplication.shared

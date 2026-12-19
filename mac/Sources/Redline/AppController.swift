@@ -44,7 +44,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var sendNext = 0
     var printer: PagePrinter?
     /// Copy for Email, New from Clipboard and Paste Edits use it. A test run has a clipboard of its own.
-    lazy var board = testing ? NSPasteboard(name: .init("io.github.tilakp.redline.native.test")) : .general
+    lazy var board = testing ? NSPasteboard(name: .init("io.github.tilakp.redline.test")) : .general
     // the file was moved or deleted
     var missing = false
     var missingBanner: Banner!
@@ -170,7 +170,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         window.delegate = self
         window.isRestorable = false  // the app opens the last file itself
         window.center()
-        if !testing { window.setFrameAutosaveName("RedlineNative") }
+        if !testing { window.setFrameAutosaveName("Redline") }
         window.minSize = NSSize(width: 420, height: 300)
         let content = window.contentView!
 
@@ -322,14 +322,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             fade.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             fade.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             fade.heightAnchor.constraint(equalToConstant: 66),
-            tops.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             tops.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
             tops.widthAnchor.constraint(lessThanOrEqualTo: scroll.widthAnchor, constant: -40),
             missingBanner.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             missingBanner.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -52),
-            reviewBar.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             reviewBar.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
-            rewriteBar.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             rewriteBar.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
             rewriteBar.widthAnchor.constraint(lessThanOrEqualTo: scroll.widthAnchor, constant: -40),
             banner.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
@@ -337,6 +334,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             empty.centerYAnchor.constraint(equalTo: content.centerYAnchor),
         ])
+        // the bars at the top are centered on the text, but never over the window buttons at the top left:
+        // when the text is narrow, a bar moves to the right, and then its text is cut
+        for top in [tops, reviewBar!, rewriteBar!] as [NSView] {
+            let center = top.centerXAnchor.constraint(equalTo: scroll.centerXAnchor)
+            center.priority = .init(200)  // the weakest: the bar moves away from the center before its text is cut
+            NSLayoutConstraint.activate([center, top.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: 78),
+                                         top.trailingAnchor.constraint(lessThanOrEqualTo: scroll.trailingAnchor, constant: -8)])
+        }
+        for label in [changeCount, sendText, reviewCount, rewriteTitle] {
+            label.lineBreakMode = .byTruncatingTail
+            label.setContentCompressionResistancePriority(.init(300), for: .horizontal)  // below 500: a long text never makes the window wider
+        }
         resized()
     }
 
@@ -727,7 +736,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let arrow = { (c: Int) in String(Character(UnicodeScalar(c)!)) }
 
         _ = menu("Redline", [
-            item("About Redline Native", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item("About Redline", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             .separator(),
             item("Settings…", #selector(openSettings(_:)), ","),
             .separator(),

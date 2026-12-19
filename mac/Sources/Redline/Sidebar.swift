@@ -316,6 +316,7 @@ final class GrowingText: NSTextView {
         self.font = font
         textColor = Look.text
         insertionPointColor = Look.accent
+        if #available(macOS 15.0, *) { writingToolsBehavior = .none }  // its button covers the start of a small box
         let p = NSMutableParagraphStyle()
         p.lineHeightMultiple = 1.15
         defaultParagraphStyle = p
@@ -392,7 +393,8 @@ final class GrowingText: NSTextView {
         }
         super.draw(dirty)
         if string.isEmpty, !placeholder.isEmpty {
-            (placeholder as NSString).draw(at: NSPoint(x: textContainerInset.width, y: textContainerInset.height),
+            let inset = textContainerInset  // the placeholder wraps when the box is narrow
+            (placeholder as NSString).draw(in: NSRect(x: inset.width, y: inset.height, width: bounds.width - 2 * inset.width, height: bounds.height - inset.height),
                                            withAttributes: [.font: font ?? .systemFont(ofSize: 13), .foregroundColor: Look.dim])
         }
     }

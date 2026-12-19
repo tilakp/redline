@@ -132,6 +132,16 @@ final class TestHook {
             guard let view = cmd == "shot" ? app.window.contentView : app.window.attachedSheet?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { break }
             view.cacheDisplay(in: view.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: arg))
+        case "reveal":  // the test window shows behind all other windows, with no focus (for winshot after a wait)
+            app.window.alphaValue = 1
+            app.window.orderBack(nil)
+        case "winshot":  // winshot <path>: only this window, with its frame, as macOS shows it
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            p.arguments = ["-x", "-o", "-l", String(app.window.windowNumber), arg]
+            try? p.run()
+            while p.isRunning { usleep(20_000) }  // not waitUntilExit: it runs the run loop, and with it the next steps
+            app.window.alphaValue = 0
         case "undoinfo":
             let u = editor.undoManager!
             log += "undo \(arg): level \(u.groupingLevel), canUndo \(u.canUndo), name '\(u.undoActionName)', byEvent \(u.groupsByEvent), same \(u === app.window.undoManager)\n"

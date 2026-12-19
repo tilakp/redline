@@ -194,7 +194,7 @@ final class PlaceholderText: NSTextView {
         super.draw(dirty)
         guard string.isEmpty, !placeholder.isEmpty else { return }
         let x = textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0)
-        (placeholder as NSString).draw(at: NSPoint(x: x, y: textContainerInset.height),
+        (placeholder as NSString).draw(in: NSRect(x: x, y: textContainerInset.height, width: bounds.width - 2 * x, height: bounds.height - textContainerInset.height),
                                        withAttributes: [.font: font ?? .systemFont(ofSize: 13), .foregroundColor: NSColor.placeholderTextColor])
     }
     override func didChangeText() {
