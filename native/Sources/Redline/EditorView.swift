@@ -251,9 +251,10 @@ final class EditorView: NSTextView, NSTextViewDelegate {
 
     /// The line of the caret, in the coordinates of this view.
     func caretLineRect() -> NSRect? {
-        guard let lm = layoutManager, let tc = textContainer else { return nil }
+        guard let lm = layoutManager else { return nil }
         let c = selectedRange().location
-        lm.ensureLayout(for: tc)
+        // the layout up to the caret is enough (it is contiguous); all of a long text at each key press is slow
+        lm.ensureLayout(forCharacterRange: NSRange(location: 0, length: min(c + 1, store.length)))
         var r: NSRect
         if c >= store.length, lm.extraLineFragmentTextContainer != nil {
             r = lm.extraLineFragmentRect
@@ -357,6 +358,18 @@ final class EditorView: NSTextView, NSTextViewDelegate {
         }
         breakUndoCoalescing()
         setSelectedRange(NSRange(location: caret, length: 0))
+    }
+
+    /// The line that you type on is never behind the bars at the top and the bottom of the window (as the scroll padding
+    /// of the web editor: 72 pt at the top, 88 pt at the bottom). In Focus, the line has its own place: the middle.
+    override func scrollRangeToVisible(_ range: NSRange) {
+        super.scrollRangeToVisible(range)
+        guard focusMode == .off, let smooth, let clip = enclosingScrollView?.contentView,
+              let r = range.length == 0 ? caretLineRect() : rect(of: range) else { return }
+        let seen = clip.bounds, top: CGFloat = 72, bottom: CGFloat = 88
+        guard r.height < seen.height - top - bottom else { return }
+        if r.maxY > seen.maxY - bottom { smooth.go(to: r.maxY + bottom - seen.height, animated: false) }
+        else if r.minY < seen.minY + top { smooth.go(to: r.minY - top, animated: false) }
     }
 
     /// Puts text with CriticMarkup (comments, tracked changes) in place of a range, as one step that ⌘Z undoes.

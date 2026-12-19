@@ -166,6 +166,12 @@ final class TestHook {
                 log += r.report(arg) + "\n"
                 recorder = nil
             }
+        case "caretinfo":  // how far the caret line is from the top and the bottom of the page that shows
+            let clip = editor.enclosingScrollView!.contentView
+            if let r = editor.caretLineRect() {
+                log += "\(arg): \(Int((r.minY - clip.bounds.minY).rounded())) pt from the top, \(Int((clip.bounds.maxY - r.maxY).rounded())) pt from the bottom; "
+                    + "insets \(Int(editor.enclosingScrollView!.contentInsets.top))/\(Int(editor.enclosingScrollView!.contentInsets.bottom))\n"
+            }
         case "focusinfo":  // the text in focus, and how far the caret line is from the middle of the window
             let lm = editor.layoutManager as! PageLayoutManager
             let text = lm.focus.map { Format.serialize(editor.store.attributedSubstring(from: $0), log: []) } ?? "(none)"
