@@ -43,6 +43,21 @@ if args.count == 4, args[1] == "--diff" {
     exit(0)
 }
 
+//   Redline --md2html <cases.json> <out.json>   Markdown to HTML for each text, to compare with the web editor
+if args.count == 4, args[1] == "--md2html" {
+    let cases = try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: args[2]))) as! [String]
+    try! JSONSerialization.data(withJSONObject: cases.map { ["html": Markdown.html($0), "clean": Markdown.clean($0)] })
+        .write(to: URL(fileURLWithPath: args[3]))
+    exit(0)
+}
+
+//   Redline --html2md <cases.json> <out.json>   HTML to Markdown for each HTML text, to compare with the web editor
+if args.count == 4, args[1] == "--html2md" {
+    let cases = try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: args[2]))) as! [String]
+    try! JSONSerialization.data(withJSONObject: cases.map { Markdown.fromHTML($0) ?? "(nil)" }).write(to: URL(fileURLWithPath: args[3]))
+    exit(0)
+}
+
 let app = NSApplication.shared
 let controller = AppController()
 app.delegate = controller

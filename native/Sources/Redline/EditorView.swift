@@ -18,6 +18,7 @@ final class EditorView: NSTextView, NSTextViewDelegate {
     var store: NSTextStorage { textStorage! }
 
     private var ownEdit = false        // a change that this class makes itself: no check
+    var cutting = false                // in cut: the copy keeps the marks
     private var typing = false         // in insertText or setMarkedText: the typing attributes give the new text its look
     private var keepThread: CommentThread?    // new text that takes the place of highlighted text stays in the highlight
     /// Focus: the sentence or the paragraph of the caret is at full strength, and the caret line stays in the middle.
@@ -450,10 +451,41 @@ final class EditorView: NSTextView, NSTextViewDelegate {
 
     // MARK: paste and copy
 
-    /// A URL pasted on selected words makes a link of them; other text goes in as usual.
+    /// A URL pasted on selected words makes a link of them. Text cut in Redline keeps its comments and changes.
+    /// Rich text from another app (Word, Outlook, Google Docs, a web page) comes in as Markdown.
     override func readSelection(from pboard: NSPasteboard) -> Bool {
-        if pasteLink(pboard) { return true }
+        guard isEditable else { return false }
+        if pasteLink(pboard) || pasteOwn(pboard) { return true }
+        if let md = Markdown.fromPaste(pboard.string(forType: .html)) {
+            insertText(md, replacementRange: NSRange(location: NSNotFound, length: 0))
+            return true
+        }
         return super.readSelection(from: pboard)
+    }
+
+    static let markupType = NSPasteboard.PasteboardType("io.github.tilakp.redline.markup")
+
+    private func pasteOwn(_ pb: NSPasteboard) -> Bool {
+        guard let raw = pb.string(forType: Self.markupType), raw == Format.serialize(Format.parse(raw).text, log: []) else { return false }
+        let plain = Format.plain(raw), sel = selectedRange()
+        // with Track changes on, or in a comment or a change, the text comes in plain: a comment cannot be in a comment
+        let inside = sel.location > 0 && sel.location < store.length && [NSAttributedString.Key.thread, .change].contains { k in
+            store.attribute(k, at: sel.location - 1, effectiveRange: nil) != nil && store.attribute(k, at: sel.location, effectiveRange: nil) != nil
+        }
+        if tracking || raw == plain || inside {
+            insertText(plain, replacementRange: NSRange(location: NSNotFound, length: 0))
+            return true
+        }
+        let t = Format.parse(raw).text
+        t.addAttributes(base, range: NSRange(location: 0, length: t.length))
+        replace(sel, with: t, caret: sel.location + t.length)
+        return true
+    }
+
+    override func cut(_ sender: Any?) {
+        cutting = true
+        defer { cutting = false }
+        super.cut(sender)
     }
 
     /// The text only, with "\n" for each new line.
@@ -463,12 +495,18 @@ final class EditorView: NSTextView, NSTextViewDelegate {
                    replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 
-    /// Other apps get the text as it reads: no deleted text and no comments (as in the web editor).
+    /// Other apps get the text as it reads (no deleted text and no comments), and HTML with its formatting and without
+    /// the Markdown marks. Text that you cut takes its comments and tracked changes with it, to a paste in Redline.
     override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
         let sel = selectedRange()
         guard sel.length > 0 else { return false }
-        pboard.declareTypes([.string], owner: nil)
-        return pboard.setString(Format.finalText(store.attributedSubstring(from: sel)), forType: .string)
+        let part = store.attributedSubstring(from: sel)
+        let text = isEditable ? Format.finalText(part) : Review.readText(part)
+        let html = Markdown.clean(text)
+        pboard.declareTypes(html.isEmpty ? [.string, Self.markupType] : [.html, .string, Self.markupType], owner: nil)
+        if !html.isEmpty { pboard.setString(html, forType: .html) }
+        pboard.setString(cutting && isEditable ? Format.serialize(part, log: []) : text, forType: Self.markupType)
+        return pboard.setString(text, forType: .string)
     }
 
     // MARK: accept and reject

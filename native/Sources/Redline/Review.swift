@@ -11,6 +11,20 @@ extension NSAttributedString.Key {
     static let reviewDecided = NSAttributedString.Key("redline.reviewDecided")
 }
 
+enum Review {
+    /// The words of a review as they read: the old words of a change that is not rejected, deleted text and ✱ are not part of it.
+    static func readText(_ s: NSAttributedString) -> String {
+        let ns = s.string as NSString
+        var out = ""
+        s.enumerateAttributes(in: NSRange(location: 0, length: s.length)) { a, r, _ in
+            if a[.reviewPin] != nil || a[.change] as? String == "del" { return }
+            if a[.reviewSide] as? String == "del", a[.reviewDecided] == nil { return }
+            out += ns.substring(with: r)
+        }
+        return out
+    }
+}
+
 /// A thread of a review, as you see it in the side bar: each comment, and if it is new.
 struct ReviewThread {
     var quote: String
