@@ -1,0 +1,182 @@
+import AppKit
+import Testing
+@testable import Redline
+
+/// The marks of a parsed text as a short string, to compare in tests: [ins:x], [del:x], [hl:x|c1|c2], [pin|c1].
+func marks(_ s: NSAttributedString) -> String {
+    var out = ""
+    let ns = s.string as NSString
+    var i = 0
+    while i < s.length {
+        if let p = s.attribute(.pin, at: i, effectiveRange: nil) as? CommentThread { out += "[pin|" + p.comments.joined(separator: "|") + "]"; i += 1; continue }
+        var r = NSRange()
+        let a = s.attributes(at: i, longestEffectiveRange: &r, in: NSRange(location: 0, length: s.length))
+        let t = ns.substring(with: r)
+        var piece = t
+        if let c = a[.change] as? String { piece = "[\(c):\(t)]" }
+        if let th = a[.thread] as? CommentThread { piece = "[hl:\(piece)|" + th.comments.joined(separator: "|") + "]" }
+        out += piece
+        i = NSMaxRange(r)
+    }
+    return out
+}
+
+@Suite struct FormatTests {
+    @Test func plainText() {
+        let d = Format.parse("Hello, world.\n")
+        #expect(marks(d.text) == "Hello, world.\n")
+        #expect(d.log.isEmpty)
+    }
+
+    @Test func highlightWithAThread() {
+        let d = Format.parse("We ship {==in spring==}{>>Which month?<<}{>>Claude: April.<<} now.")
+        #expect(marks(d.text) == "We ship [hl:in spring|Which month?|Claude: April.] now.")
+    }
+
+    @Test func pinAndChanges() {
+        let d = Format.parse("A{>>note<<} b {--old--}{++new++} c")
+        #expect(marks(d.text) == "A[pin|note] b [del:old][ins:new] c")
+    }
+
+    @Test func changesInsideAHighlight() {
+        let d = Format.parse("{==a {--b--}{++c++} d==}{>>why<<}")
+        #expect(marks(d.text) == "[hl:a |why][hl:[del:b]|why][hl:[ins:c]|why][hl: d|why]")
+    }
+
+    /// As in the web editor, a comment inside a highlight is plain text there.
+    @Test func commentInsideAHighlightStaysText() {
+        let d = Format.parse("{==a{>>x<<}b==}{>>y<<}")
+        #expect(marks(d.text) == "[hl:a{>>x<<}b|y]")
+    }
+
+    @Test func aHighlightOfNoTextKeepsItsComment() {
+        let d = Format.parse("a{====}{>>keep me<<}b")
+        #expect(marks(d.text) == "a[pin|keep me]b")
+        #expect(Format.serialize(d.text, log: d.log) == "a{>>keep me<<}b")
+    }
+
+    @Test func unfinishedMarksStayText() {
+        let raw = "a {++b c {--d {==e==} f"
+        #expect(marks(Format.parse(raw).text) == raw)
+    }
+
+    @Test func roundTrips() {
+        let samples = [
+            "",
+            "\n\n",
+            "# Title\n\nWe ship {==in spring==}{>>Which month?<<}{>>Claude: April.<<}.\n",
+            "A{>>one<<}{>>two<<} b {--old--}{++new++} c\n",
+            "{==a {--b--}{++c++} d==}{>>why<<}\n",
+            "Windows lines\r\nstay\r\n",
+            "Text\n\n<!-- resolved-comments\n{\"quote\":\"in spring\",\"thread\":[\"Which month?\",\"Claude: Changed --\\u003e April.\"],\"by\":\"Claude\",\"date\":\"2026-12-03\"}\n{\"quote\":\"x\",\"thread\":[\"y\"],\"by\":\"you\",\"date\":\"2026-12-04\"}\n-->\n",
+            "emoji 👋🏽 and {++é++} {--ñ--}",
+        ]
+        for raw in samples {
+            let d = Format.parse(raw)
+            #expect(Format.serialize(d.text, log: d.log) == raw, "\(raw.debugDescription)")
+        }
+    }
+
+    @Test func logIsSplitAndJoinedAsInTheWebEditor() {
+        let d = Format.parse("Body\n\n\n<!-- resolved-comments\n{\"a\":1}\n\n{\"b\":2}\n-->\n")
+        #expect(d.text.string == "Body\n")
+        #expect(d.log == ["{\"a\":1}", "{\"b\":2}"])
+        #expect(Format.serialize(d.text, log: d.log) == "Body\n\n<!-- resolved-comments\n{\"a\":1}\n{\"b\":2}\n-->\n")
+        #expect(Format.joinLog("Body\n\n\n", []) == "Body\n\n\n")
+        #expect(Format.joinLog("Body", ["{}"]) == "Body\n\n<!-- resolved-comments\n{}\n-->\n")
+    }
+
+    @Test func finalAndOriginalText() {
+        let d = Format.parse("We ship {--in spring--}{++in April++}{>>c<<} {==now==}{>>d<<}.")
+        #expect(Format.finalText(d.text) == "We ship in April now.")
+        #expect(Format.originalText(d.text) == "We ship in spring now.")
+    }
+
+    @Test func splitHighlightKeepsItsCommentOnEachPart() {
+        let d = Format.parse("{==ab==}{>>c<<}")
+        let t = d.text
+        t.insert(NSAttributedString(string: "x"), at: 1)  // text with no highlight in the middle
+        #expect(Format.serialize(t, log: []) == "{==a==}{>>c<<}x{==b==}{>>c<<}")
+    }
+}
+
+@Suite struct TrackingTests {
+    func doc(_ raw: String) -> NSMutableAttributedString { Format.parse(raw).text }
+    func cm(_ s: NSAttributedString) -> String { Format.serialize(s, log: []) }
+
+    @Test func deletionKeepsOriginalAndRemovesNewText() {
+        let s = doc("a{++b++}{--c--}d{>>n<<}e")
+        #expect(cm(Tracking.deleted(s, NSRange(location: 0, length: s.length))) == "{--acd--}{>>n<<}{--e--}")
+    }
+
+    @Test func sameTextIsNoChange() {
+        for raw in ["{--low--}{++low++}", "{++low++}{--low--}"] {
+            let s = doc(raw)
+            let n = Tracking.normalized(s, caret: s.length)
+            #expect(n.map { cm($0.text) } == "low", "\(raw)")
+            #expect(n?.caret == 3)
+        }
+    }
+
+    @Test func sharedWordsLeaveTheChange() {
+        let s = doc("{--in spring--}{++in April++}")
+        #expect(Tracking.normalized(s, caret: nil).map { cm($0.text) } == "in {--spring--}{++April++}")
+        let t = doc("{--the spring sale--}{++the April sale++}")
+        #expect(Tracking.normalized(t, caret: nil).map { cm($0.text) } == "the {--spring--}{++April++} sale")
+    }
+
+    /// While you type "into" over "in spring", "in" is not a shared word yet.
+    @Test func theWordAtTheCaretCanStillGrow() {
+        let s = doc("{--in spring--}{++in++}")
+        #expect(Tracking.normalized(s, caret: s.length) == nil)
+        let t = doc("{--in spring--}{++in ++}")
+        #expect(Tracking.normalized(t, caret: t.length).map { cm($0.text) } == "in{-- spring--}{++ ++}")
+        let u = doc("{--in spring--}{++into summer++}")
+        #expect(Tracking.normalized(u, caret: nil) == nil)
+    }
+
+    @Test func caretStaysAtTheSamePlaceInTheText() {
+        let s = doc("{--in spring--}{++in April++}")
+        let n = Tracking.normalized(s, caret: s.length)  // "April" is at the caret: only "in " is shared
+        #expect(n.map { cm($0.text) } == "in {--spring--}{++April++}")
+        #expect(n?.caret == n?.text.length)
+        // a caret before deleted text stays before it
+        let t = doc("{++x ++}{--x y--}")
+        let m = Tracking.normalized(t, caret: 2)
+        #expect(m.map { cm($0.text) } == "x{++ ++}{-- y--}")
+        #expect(m?.caret == 2)
+    }
+
+    @Test func sharedTextKeepsItsHighlight() {
+        let s = doc("{=={--low--}==}{>>c<<}{++low++}")
+        #expect(Tracking.normalized(s, caret: nil).map { cm($0.text) } == "{==low==}{>>c<<}")
+    }
+
+    @Test func onlyOneDeletedAndOneNewRun() {
+        #expect(Tracking.normalized(doc("{--a--}{++b++}{--c--}"), caret: nil) == nil)
+        #expect(Tracking.normalized(doc("{--a--}"), caret: nil) == nil)
+    }
+
+    @Test func acceptAndReject() {
+        let s = doc("We ship {--in spring--}{++in April++}. {++Soon.++}")
+        let all = NSRange(location: 0, length: s.length)
+        #expect(cm(Tracking.decided(s, all, accept: true)) == "We ship in April. Soon.")
+        #expect(cm(Tracking.decided(s, all, accept: false)) == "We ship in spring. ")
+    }
+
+    @Test func changesAreGroups() {
+        let s = doc("a {--b--}{++c++} d {++e++}")
+        let ns = s.string as NSString
+        #expect(Tracking.changes(in: s).map { ns.substring(with: $0) } == ["bc", "e"])
+        #expect(Tracking.change(at: 2, in: s) == NSRange(location: 2, length: 2))
+        #expect(Tracking.change(at: 4, in: s) == NSRange(location: 2, length: 2))
+        #expect(Tracking.change(at: 1, in: s) == nil)
+    }
+
+    @Test func deletedRunAroundAPosition() {
+        let s = doc("a{--bcd--}e")
+        #expect(Tracking.deletedRun(around: 1, in: s) == nil)  // the start edge
+        #expect(Tracking.deletedRun(around: 2, in: s) == NSRange(location: 1, length: 3))
+        #expect(Tracking.deletedRun(around: 4, in: s) == nil)  // the end edge
+    }
+}

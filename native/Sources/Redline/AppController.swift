@@ -1,0 +1,567 @@
+import AppKit
+import UniformTypeIdentifiers
+
+/// The window, the bars, the menus and the open file.
+final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation {
+    var window: NSWindow!
+    var editor: EditorView!
+    private var scroll: NSScrollView!
+    private let name = AppController.label(), status = AppController.label(), words = AppController.label()
+    private var trackButton: NSButton!
+    private var changeBar: NSStackView!
+    private let changeCount = AppController.label(bold: true)
+    private let empty = AppController.label()
+
+    // the open file
+    private(set) var url: URL?
+    private var log: [String] = []
+    private var lastText: String?   // the file text, as this app last read or wrote it
+    private var lastDate: Date?
+    private var saveTimer: Timer?
+    private var watchTimer: Timer?
+    private var statusTimer: Timer?
+    private var countTimer: Timer?
+    private var hook: TestHook?
+
+    /// Test runs use their own settings (REDLINE_DEFAULTS) and do not go into Open Recent.
+    private let env = ProcessInfo.processInfo.environment
+    private lazy var testing = env["REDLINE_DEFAULTS"] != nil
+    private lazy var defaults = env["REDLINE_DEFAULTS"].flatMap { UserDefaults(suiteName: $0) } ?? .standard
+
+    // MARK: start
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        defaults.register(defaults: ["size": Double(Look.defaultSize), "font": "duo", "theme": "",
+                                     "spelling": true, "grammar": true, "dashes": false,
+                                     "quotes": NSSpellChecker.isAutomaticQuoteSubstitutionEnabled,
+                                     "replacement": NSSpellChecker.isAutomaticTextReplacementEnabled,
+                                     "autocorrect": NSSpellChecker.isAutomaticSpellingCorrectionEnabled])
+        NSApp.mainMenu = buildMenu()
+        buildWindow()
+        applySettings()
+        if let last = defaults.string(forKey: "lastFile"), FileManager.default.fileExists(atPath: last), url == nil {
+            open(URL(fileURLWithPath: last))
+        }
+        if url == nil { showEmpty() }
+        if env["REDLINE_TEST"] != nil {
+            window.alphaValue = 0  // a test run shows nothing on the screen and takes no focus
+            window.orderFront(nil)
+        } else {
+            window.makeKeyAndOrderFront(nil)
+            if !testing { NSApp.activate(ignoringOtherApps: true) }
+        }
+        watchTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.checkDisk() }
+        hook = TestHook(app: self)
+        hook?.start()
+    }
+
+    func application(_ app: NSApplication, open urls: [URL]) {
+        if let u = urls.first {
+            if window == nil { DispatchQueue.main.async { self.open(u) } } else { open(u) }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ note: Notification) {
+        save()
+        rememberPlace()
+        saveCheckingSettings()
+    }
+
+    func windowWillClose(_ note: Notification) { save(); rememberPlace() }
+
+    private func buildWindow() {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.backgroundColor = Look.background
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.isRestorable = false  // the app opens the last file itself
+        window.center()
+        if !testing { window.setFrameAutosaveName("RedlineNative") }
+        window.minSize = NSSize(width: 420, height: 300)
+        let content = window.contentView!
+
+        editor = EditorView(width: 680)
+        editor.openFile = { [weak self] in self?.open($0) }
+        scroll = NSScrollView(frame: content.bounds)
+        scroll.autoresizingMask = [.width, .height]
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = true
+        scroll.backgroundColor = Look.background
+        scroll.documentView = editor
+        editor.frame = NSRect(origin: .zero, size: scroll.contentSize)
+        content.addSubview(scroll)
+        NotificationCenter.default.addObserver(self, selector: #selector(textChanged), name: NSText.didChangeNotification, object: editor)
+        NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scroll)
+        scroll.postsFrameChangedNotifications = true
+
+        // the bottom bar
+        let new = button("＋ New", #selector(newDraft(_:)), "Start an empty draft (⌘N)")
+        trackButton = button("Track changes", #selector(toggleTracking(_:)), "Track your edits (⇧⌘E)")
+        name.lineBreakMode = .byTruncatingMiddle
+        status.lineBreakMode = .byTruncatingTail
+        let grow = NSView()
+        grow.setContentHuggingPriority(.init(1), for: .horizontal)
+        let bar = NSStackView(views: [new, name, status, grow, words, trackButton])
+        bar.spacing = 10
+        bar.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+        name.setContentCompressionResistancePriority(.init(250), for: .horizontal)
+        status.setContentCompressionResistancePriority(.init(240), for: .horizontal)
+        let fade = Fade()
+        for v in [fade, bar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
+
+        // the top bar: the number of tracked changes, and Accept all and Reject all
+        changeBar = NSStackView(views: [changeCount, button("Accept all", #selector(acceptAll(_:)), "Accept all tracked changes"),
+                                        button("Reject all", #selector(rejectAll(_:)), "Reject all tracked changes")])
+        changeBar.spacing = 8
+        changeBar.translatesAutoresizingMaskIntoConstraints = false
+        changeBar.isHidden = true
+        content.addSubview(changeBar)
+
+        empty.stringValue = "⌘N: a new draft    ⌘O: open a file"
+        empty.font = .systemFont(ofSize: 15)
+        empty.translatesAutoresizingMaskIntoConstraints = false
+        empty.isHidden = true
+        content.addSubview(empty)
+
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            bar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            bar.heightAnchor.constraint(equalToConstant: 38),
+            fade.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            fade.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            fade.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            fade.heightAnchor.constraint(equalToConstant: 66),
+            changeBar.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            changeBar.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
+            empty.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            empty.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+        ])
+        resized()
+    }
+
+    private static func label(bold: Bool = false) -> NSTextField {
+        let l = NSTextField(labelWithString: "")
+        l.font = bold ? .systemFont(ofSize: 13, weight: .semibold) : .systemFont(ofSize: 13)
+        l.textColor = bold ? Look.text : Look.dim
+        return l
+    }
+
+    private func button(_ title: String, _ action: Selector, _ tip: String) -> NSButton {
+        let b = NSButton(title: title, target: self, action: action)
+        b.isBordered = false
+        b.font = .systemFont(ofSize: 13)
+        b.contentTintColor = Look.dim
+        b.toolTip = tip
+        return b
+    }
+
+    /// The space above the text is 14% of the window, and the last line can come up to 60% from the top.
+    @objc private func resized() {
+        let h = scroll.contentSize.height
+        editor.topSpace = (h * 0.14).rounded()
+        editor.bottomSpace = (h * 0.40).rounded()
+    }
+
+    private func showEmpty() {
+        empty.isHidden = false
+        editor.isEditable = false
+        editor.load(NSAttributedString())
+        name.stringValue = ""
+    }
+
+    // MARK: settings
+
+    private func applySettings() {
+        let size = CGFloat(defaults.double(forKey: "size"))
+        editor.column = Look.columnWidth(size)
+        editor.restyle(Look.base(font: Look.font(defaults.string(forKey: "font") ?? "duo", size: size)))
+        switch defaults.string(forKey: "theme") {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: NSApp.appearance = nil
+        }
+        editor.tracking = defaults.bool(forKey: "track")
+        trackButton.title = editor.tracking ? "Tracking changes" : "Track changes"
+        trackButton.contentTintColor = editor.tracking ? Look.deleted : Look.dim
+        editor.isContinuousSpellCheckingEnabled = defaults.bool(forKey: "spelling")
+        editor.isGrammarCheckingEnabled = defaults.bool(forKey: "grammar")
+        editor.isAutomaticDashSubstitutionEnabled = defaults.bool(forKey: "dashes")
+        editor.isAutomaticQuoteSubstitutionEnabled = defaults.bool(forKey: "quotes")
+        editor.isAutomaticTextReplacementEnabled = defaults.bool(forKey: "replacement")
+        editor.isAutomaticSpellingCorrectionEnabled = defaults.bool(forKey: "autocorrect")
+    }
+
+    /// The Edit menu changes these in the text view: keep them for the next start.
+    private func saveCheckingSettings() {
+        guard let e = editor else { return }
+        defaults.set(e.isContinuousSpellCheckingEnabled, forKey: "spelling")
+        defaults.set(e.isGrammarCheckingEnabled, forKey: "grammar")
+        defaults.set(e.isAutomaticDashSubstitutionEnabled, forKey: "dashes")
+        defaults.set(e.isAutomaticQuoteSubstitutionEnabled, forKey: "quotes")
+        defaults.set(e.isAutomaticTextReplacementEnabled, forKey: "replacement")
+        defaults.set(e.isAutomaticSpellingCorrectionEnabled, forKey: "autocorrect")
+    }
+
+    @objc func toggleTracking(_ sender: Any?) {
+        defaults.set(!editor.tracking, forKey: "track")
+        applySettings()
+        say(editor.tracking ? "Track changes is on: your edits show as changes" : "Track changes is off")
+    }
+
+    @objc func biggerText(_ sender: Any?) { textSize(1) }
+    @objc func smallerText(_ sender: Any?) { textSize(-1) }
+    @objc func defaultText(_ sender: Any?) { textSize(0) }
+    private func textSize(_ step: Int) {
+        let all = Look.sizes, now = CGFloat(defaults.double(forKey: "size"))
+        let i = all.firstIndex(of: now) ?? all.firstIndex(of: Look.defaultSize)!
+        let size = step == 0 ? Look.defaultSize : all[min(max(i + step, 0), all.count - 1)]
+        defaults.set(Double(size), forKey: "size")
+        applySettings()
+    }
+
+    @objc func chooseFont(_ sender: NSMenuItem) { defaults.set(sender.representedObject as? String, forKey: "font"); applySettings() }
+    @objc func chooseTheme(_ sender: NSMenuItem) { defaults.set(sender.representedObject as? String, forKey: "theme"); applySettings() }
+
+    // MARK: review
+
+    @objc func acceptChange(_ sender: Any?) { decide(accept: true) }
+    @objc func rejectChange(_ sender: Any?) { decide(accept: false) }
+    private func decide(accept: Bool) {
+        if !editor.decide(editor.changeRanges(), accept: accept) { say("Put the caret in a tracked change first") }
+        else { editor.selectChange(forward: true) }
+    }
+    @objc func acceptAll(_ sender: Any?) { editor.decide(Tracking.changes(in: editor.store), accept: true) }
+    @objc func rejectAll(_ sender: Any?) { editor.decide(Tracking.changes(in: editor.store), accept: false) }
+    @objc func nextChange(_ sender: Any?) { if !editor.selectChange(forward: true) { say("No more changes after this point") } }
+    @objc func previousChange(_ sender: Any?) { if !editor.selectChange(forward: false) { say("No changes before this point") } }
+
+    // MARK: the file
+
+    @objc private func textChanged() {
+        countTimer?.invalidate()  // the counts come when you stop for a moment: they are slow in a long text
+        countTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in self?.updateCounts() }
+        guard url != nil else { return }
+        saveTimer?.invalidate()
+        saveTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { [weak self] _ in self?.save() }
+    }
+
+    private func updateCounts() {
+        let text = Format.finalText(editor.store)
+        var n = 0
+        text.enumerateSubstrings(in: text.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in n += 1 }
+        words.stringValue = n == 1 ? "1 word" : "\(n) words"
+        let changes = Tracking.changes(in: editor.store).count
+        changeBar.isHidden = changes == 0
+        changeCount.stringValue = changes == 1 ? "1 tracked change" : "\(changes) tracked changes"
+    }
+
+    func save() {
+        saveTimer?.invalidate()
+        guard let url, editor.isEditable else { return }
+        let text = Format.serialize(editor.store, log: log)
+        guard text != lastText else { return }
+        // never write over a change that another app (Claude, for example) made since this app read the file
+        if let disk = try? String(contentsOf: url, encoding: .utf8), disk != lastText {
+            takeDiskVersion(disk, of: url)
+            return
+        }
+        do {
+            try Self.write(text, to: url)
+            lastText = text
+            lastDate = Self.date(url)
+            say("Saved")
+        } catch {
+            say("Cannot save: \(error.localizedDescription)", loud: true)
+        }
+    }
+
+    /// The new text takes the place of the old file in one step, and the Finder tags, the creation date and the permissions stay.
+    static func write(_ text: String, to file: URL) throws {
+        let data = Data(text.utf8), files = FileManager.default
+        do {
+            let dir = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: file, create: true)
+            defer { try? files.removeItem(at: dir) }
+            let new = dir.appendingPathComponent(file.lastPathComponent)
+            try data.write(to: new)
+            _ = try files.replaceItemAt(file.resolvingSymlinksInPath(), withItemAt: new)  // a link stays a link
+        } catch { try data.write(to: file, options: .atomic) }  // a new file, or a disk that cannot do this
+    }
+
+    static func date(_ url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    }
+
+    func open(_ u: URL) {
+        if u == url { return }
+        save()
+        rememberPlace()
+        guard let text = try? String(contentsOf: u, encoding: .utf8) else { say("Cannot open \(u.lastPathComponent): it is not UTF-8 text", loud: true); return }
+        url = u
+        lastText = text
+        lastDate = Self.date(u)
+        let doc = Format.parse(text)
+        log = doc.log
+        empty.isHidden = true
+        editor.isEditable = true
+        editor.load(doc.text)
+        let at = min(defaults.integer(forKey: "place:" + u.path), editor.store.length)
+        editor.setSelectedRange(NSRange(location: at, length: 0))
+        editor.scrollRangeToVisible(editor.selectedRange())
+        window.title = u.lastPathComponent
+        window.representedURL = u
+        name.stringValue = u.deletingPathExtension().lastPathComponent
+        name.toolTip = u.path
+        defaults.set(u.path, forKey: "lastFile")
+        if !testing { NSDocumentController.shared.noteNewRecentDocumentURL(u) }
+        window.makeFirstResponder(editor)
+        updateCounts()
+        say("")
+    }
+
+    private func rememberPlace() {
+        if let url, let editor { defaults.set(editor.selectedRange().location, forKey: "place:" + url.path) }
+    }
+
+    /// Another app (Claude, git, a sync service) changed the file: the editor shows the new text.
+    /// It is one step for undo, so ⌘Z brings back the text from before.
+    private func checkDisk() {
+        guard let url else { return }
+        guard let d = Self.date(url) else { say("The file is not there any more. Your text is safe here until you close the window.", loud: true); return }
+        guard d != lastDate else { return }
+        lastDate = d
+        guard let text = try? String(contentsOf: url, encoding: .utf8), text != lastText else { return }
+        takeDiskVersion(text, of: url)
+    }
+
+    /// The editor shows the text of the file, in one step for undo: ⌘Z brings back the text from before.
+    private func takeDiskVersion(_ text: String, of url: URL) {
+        saveTimer?.invalidate()
+        lastText = text
+        lastDate = Self.date(url)
+        let doc = Format.parse(text)
+        log = doc.log
+        editor.replaceAll(with: doc.text)
+        updateCounts()
+        say("The file changed on disk: this is the new text. ⌘Z shows the text from before.")
+    }
+
+    @objc func openDocument(_ sender: Any?) {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText, .plainText]
+        p.directoryURL = url?.deletingLastPathComponent() ?? draftsFolder(ask: false)
+        if p.runModal() == .OK, let u = p.url { open(u) }
+    }
+
+    @objc func newDraft(_ sender: Any?) {
+        guard let dir = draftsFolder(ask: true) else { return }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        let day = f.string(from: Date())
+        var u = dir.appendingPathComponent("\(day) draft.md"), i = 2
+        // an empty file with that name is used again
+        while let t = try? String(contentsOf: u, encoding: .utf8), !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            u = dir.appendingPathComponent("\(day) draft \(i).md")
+            i += 1
+        }
+        if !FileManager.default.fileExists(atPath: u.path) {
+            do { try Self.write("", to: u) } catch { say("Cannot make the file: \(error.localizedDescription)", loud: true); return }
+        }
+        open(u)
+    }
+
+    private func draftsFolder(ask: Bool) -> URL? {
+        if let p = defaults.string(forKey: "draftsFolder"), FileManager.default.fileExists(atPath: p) { return URL(fileURLWithPath: p) }
+        return ask ? chooseFolder() : nil
+    }
+
+    @objc func setDraftsFolder(_ sender: Any?) { _ = chooseFolder() }
+
+    private func chooseFolder() -> URL? {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.canCreateDirectories = true
+        p.message = "Choose the folder for your drafts. New drafts go there."
+        p.prompt = "Use This Folder"
+        guard p.runModal() == .OK, let u = p.url else { return nil }
+        defaults.set(u.path, forKey: "draftsFolder")
+        return u
+    }
+
+    /// Open Recent lists the files that this app opened, newest first.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        for u in NSDocumentController.shared.recentDocumentURLs {
+            let i = NSMenuItem(title: u.lastPathComponent, action: #selector(openRecent(_:)), keyEquivalent: "")
+            i.representedObject = u
+            i.toolTip = u.path
+            menu.addItem(i)
+        }
+        if menu.items.isEmpty { menu.addItem(NSMenuItem(title: "No Recent Files", action: nil, keyEquivalent: "")) }
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Clear Menu", action: #selector(clearRecent(_:)), keyEquivalent: ""))
+    }
+    @objc func openRecent(_ sender: NSMenuItem) { if let u = sender.representedObject as? URL { open(u) } }
+    @objc func clearRecent(_ sender: Any?) { NSDocumentController.shared.clearRecentDocuments(nil) }
+
+    @objc func openHelp(_ sender: Any?) { NSWorkspace.shared.open(URL(string: "https://github.com/tilakp/redline#features")!) }
+
+    // MARK: messages
+
+    func say(_ text: String, loud: Bool = false) {
+        status.stringValue = text
+        status.textColor = loud ? Look.deleted : Look.dim
+        statusTimer?.invalidate()
+        if !loud && !text.isEmpty {
+            statusTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in self?.status.stringValue = "" }
+        }
+    }
+
+    // MARK: menus
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(toggleTracking(_:)): item.state = editor.tracking ? .on : .off
+        case #selector(chooseFont(_:)): item.state = item.representedObject as? String == defaults.string(forKey: "font") ? .on : .off
+        case #selector(chooseTheme(_:)): item.state = item.representedObject as? String == defaults.string(forKey: "theme") ? .on : .off
+        case #selector(acceptChange(_:)), #selector(rejectChange(_:)): return !editor.changeRanges().isEmpty
+        case #selector(acceptAll(_:)), #selector(rejectAll(_:)), #selector(nextChange(_:)), #selector(previousChange(_:)):
+            return !Tracking.changes(in: editor.store).isEmpty
+        default: break
+        }
+        return true
+    }
+
+    private func buildMenu() -> NSMenu {
+        let main = NSMenu()
+        func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
+            let m = NSMenu(title: title)
+            items.forEach(m.addItem)
+            let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            top.submenu = m
+            main.addItem(top)
+            return m
+        }
+        func item(_ title: String, _ action: Selector?, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command,
+                  tag: Int = 0, value: Any? = nil) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            i.keyEquivalentModifierMask = mods
+            i.tag = tag
+            i.representedObject = value
+            return i
+        }
+        func sub(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            i.submenu = NSMenu(title: title)
+            items.forEach(i.submenu!.addItem)
+            return i
+        }
+        let arrow = { (c: Int) in String(Character(UnicodeScalar(c)!)) }
+
+        _ = menu("Redline", [
+            item("About Redline Native", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            .separator(),
+            item("Hide Redline", #selector(NSApplication.hide(_:)), "h"),
+            item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+            item("Show All", #selector(NSApplication.unhideAllApplications(_:))),
+            .separator(),
+            item("Quit Redline", #selector(NSApplication.terminate(_:)), "q"),
+        ])
+        let recent = sub("Open Recent", [])
+        recent.submenu!.delegate = self
+        _ = menu("File", [
+            item("New Draft", #selector(newDraft(_:)), "n"),
+            item("Open…", #selector(openDocument(_:)), "o"),
+            recent,
+            .separator(),
+            item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
+            .separator(),
+            item("Set Drafts Folder…", #selector(setDraftsFolder(_:))),
+        ])
+        _ = menu("Edit", [
+            item("Undo", Selector(("undo:")), "z"),
+            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            .separator(),
+            sub("Find", [
+                item("Find…", #selector(NSTextView.performFindPanelAction(_:)), "f", tag: NSTextFinder.Action.showFindInterface.rawValue),
+                item("Find and Replace…", #selector(NSTextView.performFindPanelAction(_:)), "f", [.command, .option],
+                     tag: NSTextFinder.Action.showReplaceInterface.rawValue),
+                item("Find Next", #selector(NSTextView.performFindPanelAction(_:)), "g", tag: NSTextFinder.Action.nextMatch.rawValue),
+                item("Find Previous", #selector(NSTextView.performFindPanelAction(_:)), "g", [.command, .shift],
+                     tag: NSTextFinder.Action.previousMatch.rawValue),
+            ]),
+            sub("Spelling and Grammar", [
+                item("Show Spelling and Grammar", #selector(NSText.showGuessPanel(_:)), ":"),
+                item("Check Document Now", #selector(NSText.checkSpelling(_:)), ";"),
+                .separator(),
+                item("Check Spelling While Typing", #selector(NSTextView.toggleContinuousSpellChecking(_:))),
+                item("Check Grammar With Spelling", #selector(NSTextView.toggleGrammarChecking(_:))),
+                item("Correct Spelling Automatically", #selector(NSTextView.toggleAutomaticSpellingCorrection(_:))),
+            ]),
+            sub("Substitutions", [
+                item("Smart Quotes", #selector(NSTextView.toggleAutomaticQuoteSubstitution(_:))),
+                item("Smart Dashes", #selector(NSTextView.toggleAutomaticDashSubstitution(_:))),
+                item("Text Replacement", #selector(NSTextView.toggleAutomaticTextReplacement(_:))),
+            ]),
+            sub("Speech", [
+                item("Start Speaking", #selector(NSTextView.startSpeaking(_:))),
+                item("Stop Speaking", #selector(NSTextView.stopSpeaking(_:))),
+            ]),
+        ])
+        _ = menu("Format", [
+            item("Bigger Text", #selector(biggerText(_:)), "+"),
+            item("Smaller Text", #selector(smallerText(_:)), "-"),
+            item("Default Text Size", #selector(defaultText(_:)), "0"),
+            .separator(),
+            sub("Font", [item("Duo", #selector(chooseFont(_:)), value: "duo"), item("Serif", #selector(chooseFont(_:)), value: "serif"),
+                         item("Sans", #selector(chooseFont(_:)), value: "sans")]),
+            sub("Theme", [item("Light", #selector(chooseTheme(_:)), value: "light"), item("Dark", #selector(chooseTheme(_:)), value: "dark"),
+                          item("Same as macOS", #selector(chooseTheme(_:)), value: "")]),
+        ])
+        _ = menu("Review", [
+            item("Track Changes", #selector(toggleTracking(_:)), "e", [.command, .shift]),
+            .separator(),
+            item("Accept Change", #selector(acceptChange(_:)), "a", [.command, .option]),
+            item("Reject Change", #selector(rejectChange(_:)), "r", [.command, .option]),
+            item("Next Change", #selector(nextChange(_:)), arrow(NSDownArrowFunctionKey), [.command, .option]),
+            item("Previous Change", #selector(previousChange(_:)), arrow(NSUpArrowFunctionKey), [.command, .option]),
+            .separator(),
+            item("Accept All Changes", #selector(acceptAll(_:))),
+            item("Reject All Changes", #selector(rejectAll(_:))),
+        ])
+        let windowMenu = menu("Window", [
+            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item("Zoom", #selector(NSWindow.performZoom(_:))),
+            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+        ])
+        NSApp.windowsMenu = windowMenu
+        _ = menu("Help", [item("Redline Help", #selector(openHelp(_:)))])
+        return main
+    }
+}
+
+/// The bottom bar has the page color, and the text fades out above it.
+private final class Fade: NSView {
+    override func draw(_ dirty: NSRect) {
+        let bar = NSRect(x: 0, y: 0, width: bounds.width, height: 38)
+        Look.background.setFill()
+        bar.fill()
+        NSGradient(starting: Look.background.withAlphaComponent(0), ending: Look.background)?
+            .draw(in: NSRect(x: 0, y: bar.maxY, width: bounds.width, height: bounds.height - bar.height), angle: -90)
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}

@@ -1,0 +1,411 @@
+import AppKit
+
+/// The editor. macOS does the typing, the caret, undo, spelling, dictation and input methods.
+///
+/// Track changes: with it on, every change of the text goes through one check (`allowChange`).
+/// Typed text gets the "ins" attribute from the typing attributes. A change of original text does not
+/// remove it: the text stays, marked "del", and the new text goes after it. The caret steps over deleted text.
+final class EditorView: NSTextView, NSTextViewDelegate {
+    var tracking = false {
+        didSet { insertionPointColor = tracking ? Look.deleted : Look.accent; sanitizeTyping() }
+    }
+    /// The font, line height and color of all text.
+    var base: [NSAttributedString.Key: Any] = [:]
+    /// The space above the text, and below it (so that the last line can come up to the middle).
+    var topSpace: CGFloat = 100 { didSet { updateInsets() } }
+    var bottomSpace: CGFloat = 300 { didSet { updateInsets() } }
+
+    var store: NSTextStorage { textStorage! }
+
+    private var ownEdit = false        // a change that this class makes itself: no check
+    private var typing = false         // in insertText or setMarkedText: the typing attributes give the new text its look
+    private var keepThread: CommentThread?    // new text that takes the place of highlighted text stays in the highlight
+    private enum Way { case none, back, forward }
+    private var way = Way.none         // the direction of a delete key, for the place of the caret after it
+    private var stepping = false       // an arrow key moves the caret: it steps over deleted text
+
+    convenience init(width: CGFloat) {
+        let storage = NSTextStorage()
+        let layout = PageLayoutManager()  // TextKit 1: temporary attributes color the text
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+        container.widthTracksTextView = false
+        layout.addTextContainer(container)
+        self.init(frame: NSRect(x: 0, y: 0, width: width, height: 400), textContainer: container)
+        delegate = self
+        isRichText = false
+        importsGraphics = false
+        usesFontPanel = false
+        allowsUndo = true
+        isVerticallyResizable = true
+        isHorizontallyResizable = false
+        autoresizingMask = [.width]
+        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        usesFindBar = true
+        isIncrementalSearchingEnabled = true
+        drawsBackground = false
+        insertionPointColor = Look.accent
+        selectedTextAttributes = [.backgroundColor: Look.accent.withAlphaComponent(0.3)]
+    }
+
+    // MARK: the column in the middle
+
+    override var textContainerOrigin: NSPoint {
+        let w = textContainer?.size.width ?? 0
+        return NSPoint(x: max(24, ((bounds.width - w) / 2).rounded()), y: topSpace)
+    }
+
+    /// The text column is never wider than `column` and leaves some space at the sides.
+    var column: CGFloat = 680 { didSet { fitColumn() } }
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        fitColumn()
+    }
+
+    private func fitColumn() {
+        guard let c = textContainer else { return }
+        let w = max(120, min(column, bounds.width - 48))
+        if abs(c.size.width - w) > 0.5 { c.size = NSSize(width: w, height: .greatestFiniteMagnitude) }
+    }
+
+    /// The text view is as high as its text plus two times the inset; the origin puts `topSpace` above.
+    private func updateInsets() {
+        textContainerInset = NSSize(width: 0, height: ((topSpace + bottomSpace) / 2).rounded())
+        invalidateTextContainerOrigin()
+    }
+
+    // MARK: the text
+
+    /// Puts new text in the editor, with the base look. Undo starts again.
+    func load(_ text: NSAttributedString) {
+        let t = NSMutableAttributedString(attributedString: text)
+        applyBase(t)
+        ownEdit = true
+        store.setAttributedString(t)
+        ownEdit = false
+        undoManager?.removeAllActions()
+        setSelectedRange(NSRange(location: 0, length: 0))
+        sanitizeTyping()
+        paint()
+    }
+
+    /// A new base look (font or size): the text keeps its marks.
+    func restyle(_ newBase: [NSAttributedString.Key: Any]) {
+        base = newBase
+        store.beginEditing()
+        applyBase(store)
+        store.endEditing()
+        sanitizeTyping()
+        paint()
+    }
+
+    /// Takes the place of all text in one step that undo can take back (a new version of the file, for example).
+    func replaceAll(with text: NSAttributedString) {
+        let t = NSMutableAttributedString(attributedString: text)
+        applyBase(t)
+        let caret = min(selectedRange().location, t.length)
+        replace(NSRange(location: 0, length: store.length), with: t, caret: caret)
+    }
+
+    /// The base look on all text; a ✱ is a little smaller, as in the web editor.
+    private func applyBase(_ t: NSMutableAttributedString) {
+        let all = NSRange(location: 0, length: t.length)
+        t.addAttributes(base, range: all)
+        guard let font = base[.font] as? NSFont else { return }
+        let small = NSFont(descriptor: font.fontDescriptor, size: font.pointSize * 0.8) ?? font
+        t.enumerateAttribute(.pin, in: all) { v, r, _ in if v != nil { t.addAttribute(.font, value: small, range: r) } }
+    }
+
+    func paint() {
+        guard let lm = layoutManager, !hasMarkedText() else { return }
+        Look.paint(lm, store)
+    }
+
+    /// One key press can change the text more than one time: the colors come one time, after the key press.
+    private var paintSoon = false
+    override func didChangeText() {
+        super.didChangeText()
+        guard !paintSoon else { return }
+        paintSoon = true
+        DispatchQueue.main.async { [weak self] in
+            self?.paintSoon = false
+            self?.paint()
+        }
+    }
+
+    // MARK: one check for all changes
+
+    func textView(_ view: NSTextView, shouldChangeTextInRanges ranges: [NSValue], replacementStrings strings: [String]?) -> Bool {
+        // undo and redo put back text exactly as it was: they are not new edits
+        if ownEdit || !tracking || undoManager?.isUndoing == true || undoManager?.isRedoing == true { return true }
+        guard let strings, strings.count == ranges.count else { return true }  // only attributes change
+        if hasMarkedText() { return true }
+        let rs = ranges.map(\.rangeValue)
+        if rs.count == 1 {
+            let r = rs[0], s = strings[0]
+            // typed text: the typing attributes make it new text; own new text can change with no record
+            if typing && (r.length == 0 || Tracking.allNew(store, r)) { return true }
+            if !typing && s.isEmpty && Tracking.allNew(store, r) { return true }
+        }
+        // paste, drop, cut, delete keys, spelling corrections, find and replace:
+        // the original text stays as deleted text. The last range first, so that the others do not move.
+        for (r, s) in zip(rs, strings).sorted(by: { $0.0.location > $1.0.location }) { trackedReplace(r, with: s) }
+        return false
+    }
+
+    /// The original text in the range stays, as deleted text, and the new text goes after it.
+    private func trackedReplace(_ range: NSRange, with string: String) {
+        let gone = Tracking.deleted(store, range)
+        let new = NSMutableAttributedString(attributedString: gone)
+        var caret = range.location + gone.length
+        if !string.isEmpty {
+            var a = newTextAttributes(at: range.location)
+            if range.length > 0, let t = store.attribute(.thread, at: range.location, effectiveRange: nil) as? CommentThread { a[.thread] = t }
+            new.append(NSAttributedString(string: string, attributes: a))
+            caret = range.location + new.length
+        } else if way == .back {
+            caret = range.location
+        }
+        replace(range, with: new, caret: caret)
+        normalizeAtCaret()
+    }
+
+    /// Changes a range as one step that undo can take back.
+    private func replace(_ range: NSRange, with text: NSAttributedString, caret: Int) {
+        ownEdit = true
+        defer { ownEdit = false }
+        breakUndoCoalescing()
+        if shouldChangeText(in: range, replacementString: text.string) {
+            store.replaceCharacters(in: range, with: text)
+            didChangeText()
+        }
+        breakUndoCoalescing()
+        setSelectedRange(NSRange(location: caret, length: 0))
+    }
+
+    /// Makes the change at the caret smaller, if it can (see Tracking.normalized).
+    private func normalizeAtCaret() {
+        let sel = selectedRange()
+        guard tracking, sel.length == 0, let r = Tracking.change(at: sel.location, in: store),
+              let n = Tracking.normalized(store.attributedSubstring(from: r), caret: sel.location - r.location) else { return }
+        replace(r, with: n.text, caret: r.location + (n.caret ?? n.text.length))
+    }
+
+    // MARK: typing
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let target = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+        typing = true
+        defer { typing = false }
+        if !hasMarkedText(), target.length > 0 { keepHighlight(target) }
+        if tracking, !hasMarkedText(), target.length > 0, !Tracking.allNew(store, target) {
+            keepOriginal(target)
+            super.insertText(string, replacementRange: NSRange(location: NSNotFound, length: 0))
+        } else {
+            super.insertText(string, replacementRange: replacementRange)
+        }
+        if !hasMarkedText() { normalizeAtCaret() }
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        let target = replacementRange.location == NSNotFound ? self.selectedRange() : replacementRange
+        typing = true
+        defer { typing = false }
+        if !hasMarkedText(), target.length > 0 { keepHighlight(target) }
+        if tracking, !hasMarkedText(), target.length > 0, !Tracking.allNew(store, target) {
+            keepOriginal(target)
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: NSRange(location: NSNotFound, length: 0))
+        } else {
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        }
+    }
+
+    /// Text that you type in place of highlighted text stays in the highlight, until the caret goes somewhere else.
+    private func keepHighlight(_ target: NSRange) {
+        keepThread = store.attribute(.thread, at: target.location, effectiveRange: nil) as? CommentThread
+    }
+
+    /// Before typing over a selection: its original text stays as deleted text, and the caret goes after it.
+    private func keepOriginal(_ target: NSRange) {
+        let gone = Tracking.deleted(store, target)
+        replace(target, with: gone, caret: target.location + gone.length)
+        sanitizeTyping()
+    }
+
+    // MARK: delete keys
+
+    override func deleteBackward(_ sender: Any?) { deleting(.back) { super.deleteBackward(sender) } }
+    override func deleteForward(_ sender: Any?) { deleting(.forward) { super.deleteForward(sender) } }
+    override func deleteWordBackward(_ sender: Any?) { deleting(.back) { super.deleteWordBackward(sender) } }
+    override func deleteWordForward(_ sender: Any?) { deleting(.forward) { super.deleteWordForward(sender) } }
+    override func deleteToBeginningOfLine(_ sender: Any?) { deleting(.back) { super.deleteToBeginningOfLine(sender) } }
+    override func deleteToEndOfLine(_ sender: Any?) { deleting(.forward) { super.deleteToEndOfLine(sender) } }
+    override func deleteToBeginningOfParagraph(_ sender: Any?) { deleting(.back) { super.deleteToBeginningOfParagraph(sender) } }
+    override func deleteToEndOfParagraph(_ sender: Any?) { deleting(.forward) { super.deleteToEndOfParagraph(sender) } }
+    override func deleteBackwardByDecomposingPreviousCharacter(_ sender: Any?) {
+        deleting(.back) { super.deleteBackwardByDecomposingPreviousCharacter(sender) }
+    }
+
+    private func deleting(_ w: Way, _ body: () -> Void) {
+        let sel = selectedRange()
+        if sel.length == 0 {
+            // deleted text is not there for the delete keys: they delete the text before (or after) it.
+            // With Track changes on, a ✱ comment is not deleted either.
+            func skip(_ i: Int) -> Bool {
+                Tracking.kind(store, i) == "del" || (tracking && i >= 0 && i < store.length && store.attribute(.pin, at: i, effectiveRange: nil) != nil)
+            }
+            var i = sel.location
+            if w == .back {
+                while skip(i - 1) { i = Tracking.kind(store, i - 1) == "del" ? Tracking.run(at: i - 1, in: store).location : i - 1 }
+            } else if w == .forward {
+                while skip(i) { i = Tracking.kind(store, i) == "del" ? NSMaxRange(Tracking.run(at: i, in: store)) : i + 1 }
+            }
+            if i != sel.location { setSelectedRange(NSRange(location: i, length: 0)) }
+        }
+        way = sel.length == 0 ? w : .none
+        typing = true
+        defer { way = .none; typing = false }
+        body()
+        normalizeAtCaret()
+    }
+
+    // MARK: arrow keys
+
+    override func moveLeft(_ sender: Any?) { step { super.moveLeft(sender) } }
+    override func moveRight(_ sender: Any?) { step { super.moveRight(sender) } }
+    override func moveBackward(_ sender: Any?) { step { super.moveBackward(sender) } }
+    override func moveForward(_ sender: Any?) { step { super.moveForward(sender) } }
+    override func moveWordLeft(_ sender: Any?) { step { super.moveWordLeft(sender) } }
+    override func moveWordRight(_ sender: Any?) { step { super.moveWordRight(sender) } }
+    override func moveWordBackward(_ sender: Any?) { step { super.moveWordBackward(sender) } }
+    override func moveWordForward(_ sender: Any?) { step { super.moveWordForward(sender) } }
+
+    private func step(_ body: () -> Void) {
+        stepping = true
+        defer { stepping = false }
+        body()
+    }
+
+    // MARK: the caret and the typing attributes
+
+    /// The caret never stops inside deleted text. An arrow key steps over it; a click goes to the nearer edge.
+    func textView(_ view: NSTextView, willChangeSelectionFromCharacterRange old: NSRange, toCharacterRange new: NSRange) -> NSRange {
+        guard new.length == 0, let run = Tracking.deletedRun(around: new.location, in: store) else { return new }
+        let start = NSRange(location: run.location, length: 0), end = NSRange(location: NSMaxRange(run), length: 0)
+        if stepping { return new.location > old.location ? end : start }
+        return new.location - run.location <= NSMaxRange(run) - new.location ? start : end
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        if !typing && !ownEdit { keepThread = nil }
+        sanitizeTyping()
+    }
+
+    func textView(_ view: NSTextView, shouldChangeTypingAttributes old: [String: Any],
+                  toAttributes new: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+        typingAttributes(from: new)
+    }
+
+    private func sanitizeTyping() {
+        let a = typingAttributes(from: typingAttributes)
+        if !NSDictionary(dictionary: a).isEqual(to: typingAttributes) { typingAttributes = a }
+    }
+
+    /// New text is "ins" when tracking, is never deleted text or a ✱, and is in a highlight only inside it (not at its end).
+    private func typingAttributes(from a: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+        var a = a
+        for (k, v) in base { a[k] = v }
+        a[.pin] = nil
+        a[.change] = tracking ? "ins" : nil
+        a[.thread] = keepThread ?? thread(inside: selectedRange().location)
+        return a
+    }
+
+    private func newTextAttributes(at i: Int) -> [NSAttributedString.Key: Any] {
+        var a = base
+        if tracking { a[.change] = "ins" }
+        if let t = thread(inside: i) { a[.thread] = t }
+        return a
+    }
+
+    /// The highlight that position i is inside of: the characters before and after it are in the same highlight.
+    private func thread(inside i: Int) -> CommentThread? {
+        guard i > 0, i < store.length, let t = store.attribute(.thread, at: i - 1, effectiveRange: nil) as? CommentThread,
+              store.attribute(.thread, at: i, effectiveRange: nil) as? CommentThread === t else { return nil }
+        return t
+    }
+
+    // MARK: drop a file
+
+    /// A Markdown or text file dropped on the page opens (other drops go into the text as usual).
+    var openFile: (URL) -> Void = { _ in }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if let u = urls.first(where: { ["md", "markdown", "txt", "text"].contains($0.pathExtension.lowercased()) }) {
+            openFile(u)
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
+
+    // MARK: copy
+
+    /// Other apps get the text as it reads: no deleted text and no comments (as in the web editor).
+    override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        let sel = selectedRange()
+        guard sel.length > 0 else { return false }
+        pboard.declareTypes([.string], owner: nil)
+        return pboard.setString(Format.finalText(store.attributedSubstring(from: sel)), forType: .string)
+    }
+
+    // MARK: accept and reject
+
+    /// The changes that the selection touches, or the change at the caret.
+    func changeRanges() -> [NSRange] {
+        let sel = selectedRange()
+        if sel.length == 0 { return Tracking.change(at: sel.location, in: store).map { [$0] } ?? [] }
+        return Tracking.changes(in: store).filter { NSIntersectionRange($0, sel).length > 0 }
+    }
+
+    /// Accepts or rejects changes, as one step that undo can take back. Returns false when there is no change there.
+    @discardableResult
+    func decide(_ ranges: [NSRange], accept: Bool) -> Bool {
+        guard let first = ranges.first, let last = ranges.last else { return false }
+        let whole = NSUnionRange(first, last)
+        let text = Tracking.decided(store, whole, accept: accept)
+        replace(whole, with: text, caret: whole.location + text.length)
+        return true
+    }
+
+    /// Selects the next (or the previous) change after the selection. Returns false when there is none.
+    @discardableResult
+    func selectChange(forward: Bool) -> Bool {
+        let all = Tracking.changes(in: store), sel = selectedRange()
+        let next = forward ? all.first { $0.location >= NSMaxRange(sel) && $0 != sel } ?? all.first { $0.location > sel.location }
+                           : all.last { NSMaxRange($0) <= sel.location && $0 != sel }
+        guard let next else { return false }
+        setSelectedRange(next)
+        scrollRangeToVisible(next)
+        return true
+    }
+}
+
+/// Highlights have their color behind the letters only, with round corners (as the web editor's mark),
+/// not across the whole height of the line.
+final class PageLayoutManager: NSLayoutManager {
+    override func fillBackgroundRectArray(_ rects: UnsafePointer<NSRect>, count: Int, forCharacterRange range: NSRange, color: NSColor) {
+        guard color == Look.highlight, let storage = textStorage, range.location < storage.length,
+              let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else {
+            super.fillBackgroundRectArray(rects, count: count, forCharacterRange: range, color: color)
+            return
+        }
+        let h = (font.ascender - font.descender + 4).rounded()
+        color.setFill()
+        for i in 0..<count {
+            let r = rects[i].insetBy(dx: 0, dy: max(0, (rects[i].height - h) / 2))
+            NSBezierPath(roundedRect: r, xRadius: 2, yRadius: 2).fill()
+        }
+    }
+}
