@@ -628,6 +628,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             item("Cut", #selector(NSText.cut(_:)), "x"),
             item("Copy", #selector(NSText.copy(_:)), "c"),
             item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Paste as Plain Text", #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .option, .shift]),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
             .separator(),
             sub("Find", [
@@ -657,6 +658,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             ]),
         ])
         _ = menu("Format", [
+            item("Bold", #selector(EditorView.toggleBold(_:)), "b"),
+            item("Italic", #selector(EditorView.toggleItalic(_:)), "i"),
+            .separator(),
             item("Bigger Text", #selector(biggerText(_:)), "+"),
             item("Smaller Text", #selector(smallerText(_:)), "-"),
             item("Default Text Size", #selector(defaultText(_:)), "0"),

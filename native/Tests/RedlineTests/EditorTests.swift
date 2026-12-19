@@ -60,7 +60,7 @@ final class Harness {
     func paste(_ s: String) {
         Harness.board.clearContents()
         Harness.board.setString(s, forType: .string)
-        _ = editor.readSelection(from: Harness.board, type: .string)
+        _ = editor.readSelection(from: Harness.board)
     }
     func copy() -> String? {
         Harness.board.clearContents()

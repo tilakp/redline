@@ -194,6 +194,7 @@ final class EditorView: NSTextView, NSTextViewDelegate {
     override func mouseDown(with event: NSEvent) {
         centerTimer?.invalidate()
         let at = characterIndex(at: convert(event.locationInWindow, from: nil))
+        if event.modifierFlags.contains(.command), let at, let u = link(at: at) { NSWorkspace.shared.open(u); return }  // ⌘-click opens a link
         super.mouseDown(with: event)
         if let at, selectedRange().length == 0 { clicked(at) }
         guard focusMode != .off else { return }
@@ -447,7 +448,20 @@ final class EditorView: NSTextView, NSTextViewDelegate {
         return super.performDragOperation(sender)
     }
 
-    // MARK: copy
+    // MARK: paste and copy
+
+    /// A URL pasted on selected words makes a link of them; other text goes in as usual.
+    override func readSelection(from pboard: NSPasteboard) -> Bool {
+        if pasteLink(pboard) { return true }
+        return super.readSelection(from: pboard)
+    }
+
+    /// The text only, with "\n" for each new line.
+    override func pasteAsPlainText(_ sender: Any?) {
+        guard let s = NSPasteboard.general.string(forType: .string), isEditable else { return }
+        insertText(s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"),
+                   replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
 
     /// Other apps get the text as it reads: no deleted text and no comments (as in the web editor).
     override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
