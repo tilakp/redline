@@ -54,14 +54,21 @@ enum Store {
         try? Data(text.utf8).write(to: f, options: .atomic)
     }
 
+    private static let kinds = [("baselines", "md"), ("chats", "json"), ("backups", "md")]
+
     /// The file moved: what the app keeps for it goes with it.
     static func move(_ from: URL, _ to: URL) {
-        for (kind, ext) in [("baselines", "md"), ("chats", "json")] {
+        for (kind, ext) in kinds {
             let a = file(kind, from, ext), b = file(kind, to, ext)
             guard FileManager.default.fileExists(atPath: a.path) else { continue }
             try? FileManager.default.removeItem(at: b)
             try? FileManager.default.moveItem(at: a, to: b)
         }
+    }
+
+    /// A new file with the name of an old one: what the app kept for the old one goes.
+    static func forget(_ url: URL) {
+        for (kind, ext) in kinds { try? FileManager.default.removeItem(at: file(kind, url, ext)) }
     }
 }
 

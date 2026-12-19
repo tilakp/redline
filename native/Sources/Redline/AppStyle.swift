@@ -26,6 +26,9 @@ extension AppController {
         if styleButton.title != title { styleButton.title = title }  // after each key press: no new layout of the bar
         styleButton.contentTintColor = on ? Look.accent : Look.dim
         styleEdit.isHidden = !on
+        if let bar = bottomBar, bar.customSpacing(after: styleButton) != (on ? 4 : bar.spacing) {
+            bar.setCustomSpacing(on ? 4 : bar.spacing, after: styleButton)  // ✎ sits close to its button
+        }
         if editor.styleCheck == nil { hideTip() }
     }
 
@@ -159,8 +162,8 @@ final class WordsBox {
     let scroll = NSScrollView()
     let text: PlaceholderText
 
-    init(_ value: String, placeholder: String) {
-        text = PlaceholderText(frame: NSRect(x: 0, y: 0, width: 400, height: 110))
+    init(_ value: String, placeholder: String, height: CGFloat = 110) {
+        text = PlaceholderText(frame: NSRect(x: 0, y: 0, width: 400, height: height))
         text.placeholder = placeholder
         text.isRichText = false
         text.allowsUndo = true
@@ -174,12 +177,19 @@ final class WordsBox {
         scroll.documentView = text
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
-        scroll.heightAnchor.constraint(equalToConstant: 110).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
     }
 }
 
 final class PlaceholderText: NSTextView {
     var placeholder = ""
+    /// A paste of rich text (Mail, Word, Google Docs) comes in as Markdown.
+    var markdownPaste = false
+
+    override func paste(_ sender: Any?) {
+        guard markdownPaste, let md = Markdown.fromPaste(NSPasteboard.general.string(forType: .html)) else { return super.paste(sender) }
+        insertText(md, replacementRange: selectedRange())
+    }
     override func draw(_ dirty: NSRect) {
         super.draw(dirty)
         guard string.isEmpty, !placeholder.isEmpty else { return }

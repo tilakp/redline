@@ -29,6 +29,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     // style check and syntax highlight
     var styleButton: NSButton!
     var styleEdit: NSButton!
+    var bottomBar: NSStackView!
     var styleChecker: StyleCheck.Checker?
     var styleSetup = ""                 // the groups that are off and your words, of styleChecker
     let syntaxTags = Syntax()
@@ -36,6 +37,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var reader: Reader?
     var total = (n: 0, q: 0)            // the words and questions of the text (see showWords)
     var previewButton: NSButton!
+    // the text goes out: the check before you send, and print
+    var sendBar: NSStackView!
+    let sendText = AppController.label()
+    var sendPart: NSRange?              // the part that you copied; nil: all of the text
+    var sendNext = 0
+    var printer: PagePrinter?
+    /// Copy for Email, New from Clipboard and Paste Edits use it. A test run has a clipboard of its own.
+    lazy var board = testing ? NSPasteboard(name: .init("io.github.tilakp.redline.native.test")) : .general
+    // the file was moved or deleted
+    var missing = false
+    var missingBanner: Banner!
     lazy var learn = Learn.load()
     var learning = false
     var learnRun: AIRun?
@@ -181,6 +193,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         scroll.userScrolled = { [weak self] in self?.smooth.stop(); self?.editor.stopCentering() }
         content.addSubview(scroll)
         NotificationCenter.default.addObserver(self, selector: #selector(textChanged), name: NSText.didChangeNotification, object: editor)
+        NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification, object: editor.store, queue: nil) { [weak self] _ in
+            self?.shiftSendPart()
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged), name: NSTextView.didChangeSelectionNotification, object: editor)
 
         NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scroll)
@@ -196,18 +211,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                              "Mark fillers, clichés, difficult words, long sentences and more (⌥⇧⌘D). The file does not change.")
         styleEdit = button("✎", #selector(editStyleWords(_:)), "Edit the style check words")
         styleEdit.isHidden = true
+        let copyButton = button("Copy", #selector(copyForEmail(_:)), "Copy clean text for email (⇧⌘C)")
         name.lineBreakMode = .byTruncatingMiddle
         status.lineBreakMode = .byTruncatingTail
         words.toolTip = "Click to show the time to read and the number of questions"
         words.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(toggleCount(_:))))
         let grow = NSView()
         grow.setContentHuggingPriority(.init(1), for: .horizontal)
-        let bar = NSStackView(views: [new, name, status, grow, words, trackButton, commentsButton, askButton, focusButton, styleButton, styleEdit])
+        let bar = NSStackView(views: [new, name, status, grow, words, trackButton, commentsButton, askButton, focusButton, styleButton, styleEdit, copyButton])
         bar.spacing = 10
-        bar.setCustomSpacing(4, after: styleButton)
+        bottomBar = bar
         // in a narrow window these go first: they have a shortcut and a menu item (as in the web editor)
         for b in [focusButton!, styleButton!, styleEdit!] { bar.setVisibilityPriority(.detachOnlyIfNecessary, for: b) }
-        bar.setVisibilityPriority(.init(950), for: words)  // then the word count
+        bar.setVisibilityPriority(.init(950), for: words)  // then the word count, then Copy
+        bar.setVisibilityPriority(.init(960), for: copyButton)
         bar.setClippingResistancePriority(.defaultLow, for: .horizontal)  // so the window can be narrow: the bar drops those
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
         name.setContentCompressionResistancePriority(.init(250), for: .horizontal)
@@ -220,9 +237,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         changeBar = NSStackView(views: [changeCount, button("Accept all", #selector(acceptAll(_:)), "Accept all tracked changes"),
                                         button("Reject all", #selector(rejectAll(_:)), "Reject all tracked changes"), previewButton])
         changeBar.spacing = 8
-        changeBar.translatesAutoresizingMaskIntoConstraints = false
         changeBar.isHidden = true
-        content.addSubview(changeBar)
+        // the check before you send, under it
+        let check = AppController.label(bold: true)
+        check.stringValue = "Check before you send:"
+        sendBar = NSStackView(views: [check, sendText, button("Show", #selector(sendShow(_:)), "Go to each one"), button("Close", #selector(sendClose(_:)), "")])
+        sendBar.spacing = 8
+        sendBar.isHidden = true
+        let tops = NSStackView(views: [changeBar, sendBar])
+        tops.orientation = .vertical
+        tops.spacing = 4
+        tops.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(tops)
 
         // the top bar of a review
         let done = button("Done", #selector(reviewDone(_:)), "Keep your decisions; undecided changes stay")
@@ -257,6 +283,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                                   button("Discard", #selector(discardMine(_:)), "Forget your version")])
         banner.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(banner)
+        missingBanner = Banner(buttons: [button("Save as…", #selector(saveAs(_:)), "Save your text in a new file")])
+        missingBanner.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(missingBanner)
 
         empty.stringValue = "⌘N: a new draft    ⌘O: open a file"
         empty.font = .systemFont(ofSize: 15)
@@ -293,8 +322,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             fade.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             fade.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             fade.heightAnchor.constraint(equalToConstant: 66),
-            changeBar.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
-            changeBar.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
+            tops.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+            tops.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
+            tops.widthAnchor.constraint(lessThanOrEqualTo: scroll.widthAnchor, constant: -40),
+            missingBanner.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+            missingBanner.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -52),
             reviewBar.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             reviewBar.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
             rewriteBar.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
@@ -454,6 +486,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @objc func textChanged() {
         hideTip()
         stopReading()
+        if !sendBar.isHidden { updateSendBar() }
         countTimer?.invalidate()  // the counts come when you stop for a moment: they are slow in a long text
         countTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in self?.updateCounts() }
         guard url != nil else { return }
@@ -474,7 +507,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func save() {
         saveTimer?.invalidate()
-        guard let url, mode == .write, editor.isEditable else { return }
+        guard let url, mode == .write, editor.isEditable, !missing else { return }
         let text = Format.serialize(editor.store, log: log)
         guard text != lastText else { return }
         // never write over a change that another app (Claude, for example) made since this app read the file
@@ -527,6 +560,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         lastDate = Self.date(u)
         empty.isHidden = true
         banner.hide()
+        setMissing(false)
         let stored = Store.baseline(u)
         setBaseline(stored ?? text)
         loadChat()
@@ -561,10 +595,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// If you typed in the meantime and it is not saved, your version is kept, and the banner offers it.
     func checkDisk(force: Bool = false) {
         guard let url, !asking || force, mode != .rewrite else { return }  // while Claude works, its edits wait for the end
-        guard let d = Self.date(url) else { say("The file is not there any more. Your text is safe here until you close the window.", loud: true); return }
-        guard d != lastDate || force else { return }
+        guard let d = Self.date(url) else { return setMissing(true) }
+        let back = missing  // the file is back: what you typed while it was not there goes to it
+        setMissing(false)
+        guard d != lastDate || force else { return back ? save() : () }
         lastDate = d
-        guard let text = try? String(contentsOf: url, encoding: .utf8), text != lastText else { return }
+        guard let text = try? String(contentsOf: url, encoding: .utf8), text != lastText else { return back ? save() : () }
         let mine = mode == .write ? Format.serialize(editor.store, log: log) : nil
         let conflict = mine != nil && mine != lastText
         saveTimer?.invalidate()
@@ -580,23 +616,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if p.runModal() == .OK, let u = p.url { open(u) }
     }
 
-    @objc func newDraft(_ sender: Any?) {
-        guard let dir = draftsFolder(ask: true) else { return }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        let day = f.string(from: Date())
-        var u = dir.appendingPathComponent("\(day) draft.md"), i = 2
-        // an empty file with that name is used again
-        while let t = try? String(contentsOf: u, encoding: .utf8), !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            u = dir.appendingPathComponent("\(day) draft \(i).md")
-            i += 1
-        }
-        if !FileManager.default.fileExists(atPath: u.path) {
-            do { try Self.write("", to: u) } catch { say("Cannot make the file: \(error.localizedDescription)", loud: true); return }
-        }
-        open(u)
-    }
+    @objc func newDraft(_ sender: Any?) { openNew("draft", "") }
 
     func draftsFolder(ask: Bool) -> URL? {
         if let p = defaults.string(forKey: "draftsFolder"), FileManager.default.fileExists(atPath: p) { return URL(fileURLWithPath: p) }
@@ -671,6 +691,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         case #selector(acceptAll(_:)), #selector(rejectAll(_:)):
             return mode == .review ? (review?.changeCount ?? 0) > 0 : mode == .write && !Tracking.changes(in: editor.store).isEmpty
         case #selector(goToHeading(_:)): return mode == .write && url != nil
+        case #selector(copyForEmail(_:)), #selector(exportHTML(_:)), #selector(printPage(_:)), #selector(pastVersions(_:)), #selector(compareVersions(_:)),
+             #selector(renameOrMove(_:)):
+            return url != nil
+        case #selector(pasteEdits(_:)): return url != nil && mode == .write && editor.selectedRange().length > 0
         default: break
         }
         return true
@@ -717,9 +741,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         recent.submenu!.delegate = self
         _ = menu("File", [
             item("New Draft", #selector(newDraft(_:)), "n"),
+            item("New from Clipboard", #selector(newFromClipboard(_:)), "n", [.command, .shift]),
             item("Open Draft…", #selector(openDraft(_:)), "o", [.command, .shift]),
             item("Open File…", #selector(openDocument(_:)), "o"),
             recent,
+            .separator(),
+            item("Rename or Move…", #selector(renameOrMove(_:))),
+            item("Past Versions…", #selector(pastVersions(_:))),
+            item("Compare with Another Version…", #selector(compareVersions(_:))),
+            .separator(),
+            item("Export HTML…", #selector(exportHTML(_:)), "e"),
+            item("Print or Save as PDF…", #selector(printPage(_:)), "p"),
             .separator(),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
             .separator(),
@@ -734,6 +766,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             item("Paste", #selector(NSText.paste(_:)), "v"),
             item("Paste as Plain Text", #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .shift]),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            item("Copy for Email", #selector(copyForEmail(_:)), "c", [.command, .shift]),
+            item("Paste Edits", #selector(pasteEdits(_:)), "v", [.command, .option, .shift]),
             .separator(),
             sub("Find", [
                 item("Find…", #selector(NSTextView.performFindPanelAction(_:)), "f", tag: NSTextFinder.Action.showFindInterface.rawValue),
@@ -808,7 +842,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             item("Zoom", #selector(NSWindow.performZoom(_:))),
         ])
         NSApp.windowsMenu = windowMenu
-        _ = menu("Help", [item("Redline Help", #selector(openHelp(_:)))])
+        NSApp.helpMenu = menu("Help", [item("Redline Help", #selector(openHelp(_:)), "?")])  // macOS adds a search field that finds each command
         return main
     }
 }

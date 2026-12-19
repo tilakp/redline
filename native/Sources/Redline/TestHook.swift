@@ -109,6 +109,22 @@ final class TestHook {
             let p = arg.split(separator: " ", maxSplits: 1).map(String.init)
             try? (p.count > 1 ? p[1] : "").replacingOccurrences(of: "\\n", with: "\n").write(toFile: p[0], atomically: true, encoding: .utf8)
         case "dump": log += "\(arg): " + Format.serialize(editor.store, log: []).debugDescription + "\n"
+        case "clip", "cliphtml":  // the test clipboard: plain text, or HTML (with its words as plain text); \n is a new line
+            let t = arg.replacingOccurrences(of: "\\n", with: "\n")
+            app.board.clearContents()
+            if cmd == "cliphtml" { app.board.setString(t, forType: .html) }
+            app.board.setString(cmd == "cliphtml" ? t.replacing(#"<[^>]*>"#, with: "") : t, forType: .string)
+        case "board":  // what is on the test clipboard
+            log += "\(arg): " + (app.board.string(forType: .string) ?? "").debugDescription + " | html: " + (app.board.string(forType: .html) ?? "").debugDescription + "\n"
+        case "export": app.export(to: URL(fileURLWithPath: arg))
+        case "pdf": app.printPage(pdf: arg)  // then wait: WebKit lays out the page
+        case "moveto": app.move(to: URL(fileURLWithPath: arg))
+        case "saveas": app.save(as: URL(fileURLWithPath: arg))
+        case "url": log += "\(arg): " + (app.url?.lastPathComponent ?? "none") + "\n"
+        case "mvfile":  // mvfile <from> <to>: another app moves a file (paths without spaces)
+            let p = arg.split(separator: " ").map(String.init)
+            do { try FileManager.default.moveItem(atPath: p[0], toPath: p[1]) } catch { log += "mvfile failed: \(error.localizedDescription)\n" }
+        case "exists": log += "\(arg): " + (FileManager.default.fileExists(atPath: arg) ? "yes" : "no") + "\n"
         case "file":
             let text = app.url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "(none)"
             log += "\(arg): " + text.debugDescription + "\n"
@@ -187,7 +203,9 @@ final class TestHook {
                         app.banner.isHidden ? nil : "banner: " + app.banner.message, app.popup.isHidden ? nil : "popup" + (app.popup.reason.isEmpty ? "" : ": " + app.popup.reason),
                         app.styleTip.isHidden ? nil : "tip: " + app.styleTip.text, app.editor.previewing ? "preview" : nil,
                         app.editor.speaking.map { "speaking: " + (editor.store.string as NSString).substring(with: $0) },
-                        app.reader == nil ? nil : "reading", editor.isEditable ? nil : "read-only", "count: " + app.words.stringValue].compactMap { $0 }
+                        app.reader == nil ? nil : "reading", editor.isEditable ? nil : "read-only", "count: " + app.words.stringValue,
+                        app.sendBar.isHidden ? nil : "send: " + app.sendText.stringValue,
+                        app.missingBanner.isHidden ? nil : "missing: " + app.missingBanner.message].compactMap { $0 }
             log += "\(arg): \(app.mode) | " + bars.joined(separator: " | ") + "\n"
         case "text":  // the text of the editor as it is on the screen (in a review: old and new words)
             log += "\(arg): " + editor.store.string.debugDescription + "\n"

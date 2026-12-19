@@ -6,6 +6,7 @@ extension AppController {
     func show(_ text: String) {
         setPreview(false)
         stopReading()
+        sendBar.isHidden = true
         if text == baseline { enterWrite(text) } else { enterReview(text) }
     }
 

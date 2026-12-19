@@ -137,9 +137,17 @@ extension AppController {
         let items = navItems()
         guard !items.isEmpty else { return say(editor.showComments ? "No tracked changes or comments" : "No tracked changes") }
         let next = items[Self.next(items.map(\.range.location), from: editor.selectedRange().location, forward: forward)]
-        editor.scrollRangeToVisible(next.range)
-        guard let thread = next.thread else { return editor.setSelectedRange(next.range) }
-        editor.setSelectedRange(NSRange(location: next.range.location, length: 0))
+        guard let thread = next.thread else {
+            editor.setSelectedRange(next.range)
+            return editor.scrollRangeToVisible(next.range)
+        }
+        showThread(thread, at: next.range)
+    }
+
+    /// Puts the caret at a comment, and shows its thread in the side bar.
+    func showThread(_ thread: CommentThread, at r: NSRange) {
+        editor.setSelectedRange(NSRange(location: r.location, length: 0))
+        editor.scrollRangeToVisible(r)
         if let item = threadItems[ObjectIdentifier(thread)] { sidebar.list.reveal(item) }
         flash(thread)
     }

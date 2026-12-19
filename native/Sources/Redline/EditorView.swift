@@ -359,6 +359,14 @@ final class EditorView: NSTextView, NSTextViewDelegate {
         setSelectedRange(NSRange(location: caret, length: 0))
     }
 
+    /// Puts text with CriticMarkup (comments, tracked changes) in place of a range, as one step that ⌘Z undoes.
+    func replace(_ range: NSRange, markup raw: String, caret: Int) {
+        let t = Format.parse(raw).text
+        t.addAttributes(base, range: NSRange(location: 0, length: t.length))
+        replace(range, with: t, caret: min(caret, range.location + t.length))
+        commentsChanged()
+    }
+
     /// Makes the change at the caret smaller, if it can (see Tracking.normalized).
     private func normalizeAtCaret() {
         let sel = selectedRange()
