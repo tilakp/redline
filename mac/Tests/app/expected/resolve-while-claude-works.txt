@@ -1,0 +1,7 @@
+st1: Claude is still working. Press ⌘. to stop.
+l1: plan | Is it final? | Ask Claude | Reply | Resolve
+Is it final?: a click on GrowingText
+st2: Claude is still working. Press ⌘. to stop.
+r2: first responder EditorView
+l2: plan | Is it final? | Ask Claude | Reply | Resolve
+f2: "# Plan\n\nThe {==plan==}{>>Is it final?<<} is good. We meet on Friday.\n"

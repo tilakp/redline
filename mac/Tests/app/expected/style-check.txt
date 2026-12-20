@@ -1,0 +1,31 @@
+m1: Style check
+m2: Style check (5) ✎
+  [basically] Fillers
+  [make a decision] Simpler: decide
+  [was written] Passive voice
+  [very] Fillers
+  [This sentence is very long because it has many words in it and it goes on and on without any stop for more than twenty five words in all.] Long sentence: 29 words
+s1: write | tip: Fillers | count: 41 words
+s2: write | tip: Passive voice | count: 41 words
+s3: write | tip: Long sentence: 29 words | count: 41 words
+s3b: write | tip: Simpler: decide | count: 41 words
+m3: Style check (5) ✎
+  [basically] Fillers
+  [make a decision] Simpler: decide
+  [was written] Passive voice
+  [very] Fillers
+  [This sentence is very long because it has many words in it and it goes on and on without any stop for more than twenty five words in all.] Long sentence: 29 words
+s4: write | count: 43 words
+m4: Style check (4) ✎
+  [basically] Fillers
+  [make a decision] Simpler: decide
+  [was written] Passive voice
+  [This sentence is very long because it has many words in it and it goes on and on without any stop for more than twenty five words in all.] Long sentence: 28 words
+d1: Style check words | One word or phrase per line. Write -word to stop checking a built-in word. | [Fillers ●] | [Redundancies ●] | [Clichés ●] | [Weasel words ●] | [Hedges ●] | [AI phrases ●] | [Difficult words ●] | [Hidden verbs ●] | [Passive voice ●] | [Long sentences ●] | [Show built-in words (English)] | [Cancel] | [Save]
+m5: Style check (2) ✎
+  [make a decision] Simpler: decide
+  [This sentence is very long because it has many words in it and it goes on and on without any stop for more than twenty five words in all.] Long sentence: 28 words
+m6: Style check (2) ✎
+  [make a decision] Simpler: decide
+  [This sentence is very long because it has many words in it and it goes on and on without any stop for more than twenty five words in all.] Long sentence: 28 words
+  syntax: will=verb basically=adv make=verb decision=noun report=noun was=verb written=verb Anna=noun

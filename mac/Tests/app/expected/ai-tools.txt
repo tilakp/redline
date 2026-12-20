@@ -1,0 +1,23 @@
+x1: "We will meet at tehthe office on mondayMonday. The plan is very good.\n\nSecond paragraph here.\n"
+s1: write | tracked bar | count: 16 words
+c1: session none | note: Proofread with Claude Sonnet: 2 changes shown as tracked changes. {"Proofread with Claude Sonnet suggested these changes (the user accepts or rejects each one):\n- \"teh\" → \"the\"\n- \"monday\" → \"Monday\""}
+s2: write | tracked bar | popup: Day names take a capital | count: 16 words
+r1: [] | 1 to learn
+c2: session none | note: Proofread with Claude Sonnet: 2 changes shown as tracked changes. {"Proofread with Claude Sonnet suggested these changes (the user accepts or rejects each one):\n- \"teh\" → \"the\"\n- \"monday\" → \"Monday\""} | note: You rejected 1 change. {"The user rejected these changes. Keep the user\'s wording:\n- you changed \"at the office on monday. The plan is very\" to \"at the office on Monday. The plan is very\""}
+r2: ["Keep \"monday\" in lower case."] | 0 to learn
+f1: "We will meet at the office on monday. The plan is very good.\n\nSecond paragraph here.\n"
+r3: [] | 0 to learn
+x2: "We will meet at the office on monday. The plan is very good.\n\nSecond paragraph here.\n"
+s2b: write | tracked bar | popup: Filler word | count: 15 words
+x3: "We will meet at the office on monday. The plan is good.\n\nSecond paragraph here.\n"
+s3: rewrite | rewrite: Plain language: 16 words, was 15  | read-only | count: 15 words
+x4: "We meet at the office on monday. The plan is good. Anna agrees.\n\nSecond paragraph here.\n"
+x5: "We will meet at the office on monday. The plan is good.\n\nSecond paragraph here.\n"
+s4: write | count: 16 words
+f2: "We meet at the office on monday. The plan is good. Anna agrees.\n\nSecond paragraph here.\n"
+x6: "We will meet at the office on monday. The plan is good.\n\nSecond paragraph here.\n"
+d1: Reader check | Claude reads the text as this person and adds a maximum of four comments to your text. | Who will read the text? | What do you want from this person? | [Cancel] | [Ask Claude]
+s5: write | count: 16 words
+l1: The plan is good | Claude | Which plan? Name it. | Ask Claude | Reply | Resolve
+c3: session none | note: Proofread with Claude Sonnet: 2 changes shown as tracked changes. {"Proofread with Claude Sonnet suggested these changes (the user accepts or rejects each one):\n- \"teh\" → \"the\"\n- \"monday\" → \"Monday\""} | note: You rejected 1 change. {"The user rejected these changes. Keep the user\'s wording:\n- you changed \"at the office on monday. The plan is very\" to \"at the office on Monday. The plan is very\""} | note: Tighten with Claude Sonnet: 1 change shown as tracked changes. {"Tighten with Claude Sonnet suggested these changes (the user accepts or rejects each one):\n- \"very \" → \"\""} | note: Plain language with Claude Sonnet: you kept the new text. {"The user asked for the text in the style \"Plain language\" and kept the new text. Read the file again before you edit it."} | note: Reader check (Approval): 1 comment. {"Reader check (Approval): 1 comment.\n- on \"The plan is good\": Which plan? Name it."}
+d2: Settings | Proofread (⌥⌘P), Tighten (⌥⌘T) and Writing Styles (⌥⌘S) use this model. The chat and Reader Check always use Claude. | [Apple Intelligence] | on this Mac | [Ollama] | not running | [Claude ●] | [Sonnet ●] | about 1,000 tokens per paragraph | If Claude fails (usage limit, sign-in, network), Redline uses Ollama if it is running, otherwise Apple Intelligence. | [Cancel] | [Save]

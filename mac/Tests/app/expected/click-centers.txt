@@ -1,0 +1,10 @@
+budget grew: 1969 pt from the middle
+Need a number.: a click on GrowingText
+budget grew: at the middle
+r1: first responder EditorView
+edge Which team?: a click on ItemView
+team doubled: at the middle
+budget grew: a click on Label
+budget grew: at the middle
+Claude: a click on Label
+team doubled: at the middle

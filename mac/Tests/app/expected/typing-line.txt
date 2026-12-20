@@ -1,0 +1,9 @@
+L0: 199 pt from the top, 171 pt from the bottom; insets 28/0
+L1: 230 pt from the top, 140 pt from the bottom; insets 28/0
+L2: 261 pt from the top, 109 pt from the bottom; insets 28/0
+L3: 261 pt from the top, 109 pt from the bottom; insets 28/0
+L4: 281 pt from the top, 88 pt from the bottom; insets 28/0
+L5: 281 pt from the top, 88 pt from the bottom; insets 28/0
+L6: 281 pt from the top, 88 pt from the bottom; insets 28/0
+L7: 281 pt from the top, 88 pt from the bottom; insets 28/0
+L8: 281 pt from the top, 88 pt from the bottom; insets 28/0

@@ -1,0 +1,13 @@
+l0: in spring | Which month? | Ask Claude | Reply | Resolve | Comment at a point | Add a date? | Ask Claude | Reply | Resolve
+s1: review | Claude made 2 changes · resolved 1 comment | read-only | count: 11 words
+x1: "The meeting is in spring✱in April. We will talk about the plan.✱✱\n"
+c1: session sess-9 | you: Address this comment: Which month? [sel: in spring] | claude: Changed the month. [2 changes to review] | note: Claude replied to a comment: Which date? {"Claude replied to the comment: \"Claude: Which date?\""} | note: Claude resolved a comment on “in spring”: Changed to April. {"Claude resolved the comment on “in spring”: [\"Which month?\",\"Claude: Changed to April.\"]"}
+link 2: tab claude, no active comment
+link 3: tab claude, no active comment
+s2: review | Claude made 2 changes · resolved 1 comment | popup: The comment asked for a month | read-only | count: 11 words
+s3: write | count: 11 words
+f1: "The meeting is {==in spring==}{>>Which month?<<}. We will talk about the plan.{>>Add a date?<<}{>>Claude: Which date?<<}\n"
+c2: session sess-9 | you: Address this comment: Which month? [sel: in spring] | claude: Changed the month. [2 changes to review] | note: Claude replied to a comment: Which date? {"Claude replied to the comment: \"Claude: Which date?\""} | note: Claude resolved a comment on “in spring”: Changed to April. {"Claude resolved the comment on “in spring”: [\"Which month?\",\"Claude: Changed to April.\"]"} | note: You rejected 1 change. {"The user rejected these changes. Keep the user\'s wording:\n- you changed \"The meeting is {==in spring==}{>>Which month?<<}. We will talk about\" to \"The meeting is in April. We will talk about\""}
+link 2: tab comments, active: Add a date? / Claude: Which date?
+link 3: tab comments, active: Add a date? / Claude: Which date?
+c3: session none | note: You rejected 1 change. {"The user rejected these changes. Keep the user\'s wording:\n- you changed \"The meeting is {==in spring==}{>>Which month?<<}. We will talk about\" to \"The meeting is in April. We will talk about\""}

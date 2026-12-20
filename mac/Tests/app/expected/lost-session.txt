@@ -1,0 +1,4 @@
+c1: session sess-a | you: First | claude: First answer. [No changes to the file]
+c2: session sess-b | you: First | claude: First answer. [No changes to the file] | you: Second | claude: Second answer, in a new session. [No changes to the file]
+s2: write | count: 7 words
+=== ask 2 resume sess-a

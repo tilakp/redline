@@ -1,0 +1,10 @@
+#!/bin/bash
+# A fake claude for the tests: it logs its arguments and the prompt, then runs <kind>-<n>.sh of FAKE_DIR with the file path.
+# kind: "ask" for a chat request (--append-system-prompt), "ai" for a short model call. No script: an empty list.
+input=$(cat)
+kind=ai; for a in "$@"; do [ "$a" = "--append-system-prompt" ] && kind=ask; done
+n=$(( $(cat "$FAKE_DIR/count-$kind" 2>/dev/null || echo 0) + 1 )); echo $n > "$FAKE_DIR/count-$kind"
+{ echo "=== $kind $n"; printf 'ARG: %s\n' "$@"; echo "--- prompt"; echo "$input"; } >> "$FAKE_DIR/calls.log"
+file=$(echo "$input" | head -1 | sed 's/^File: //')
+[ -f "$FAKE_DIR/$kind-$n.sh" ] || { echo '[]'; exit 0; }
+exec /bin/bash "$FAKE_DIR/$kind-$n.sh" "$file"

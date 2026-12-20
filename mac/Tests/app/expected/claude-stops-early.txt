@@ -1,0 +1,2 @@
+c1: session none | you: Tighten this [sel: # Big Paragraph 0 has words in it so that the text is long enough for this test. Paragraph 1 has words in it so that th…] | note: Claude: env: claude: No such file or directory
+s1: write | count: 32002 of 32002 words

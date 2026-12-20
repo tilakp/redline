@@ -1,0 +1,12 @@
+h1: Plan for May | Costs | Next steps
+h2: Costs
+s1: |## Costs
+d1: Empty draft (DATE · c.md) | Notes about the budget and the hiring plan for next year. We will hir… (DATE · b.md)
+d2: Notes about the budget and the hiring plan for next year. We will hir… (…about the budget and the hiring plan for next year. We will hire two people in the spring and t)
+s2: [hiring]
+n1: We ship in |spring. The oldnew price.
+n2: [oldnew]
+n3: We ship in |spring. The new price.
+x1: "# Plan for May\n\nWe ship in {==spring==}{>>Which month?<<}. The new price.\n\n## Costs\n\nThe costs are high.\n\n```\n# not a heading\n```\n\n### Next steps\n\nCall Anna.\n"
+n4: We ship in |spring. The new price.
+off in the menu: down option

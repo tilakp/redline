@@ -1,0 +1,7 @@
+s1: review | Claude made 2 changes | read-only | count: 7 words
+s2: review | Claude made 2 changes · 0 undecided | read-only | count: 7 words
+no menu item for: a shift
+f1: "We ship in April. Prices are high.\n"
+s3: write | count: 7 words
+off in the menu: a option
+off in the menu: down option

@@ -1,0 +1,4 @@
+l1: team grew | Which team? | Ask Claude | Reply | Resolve | words | Note | Ask Claude | Reply | Resolve
+l2: teams grew | Which team? | Ask Claude | Reply | Resolve | words | Note | Ask Claude | Reply | Resolve
+l3: teams rose | Which team? | Ask Claude | Reply | Resolve | words | Note | Ask Claude | Reply | Resolve
+l4: teams rose | Which team? | Ask Claude | Reply | Resolve | words | Note | Ask Claude | Reply | Resolve

@@ -1,0 +1,2 @@
+f1: "# Plan\n\nThe {==plan==}{>>Which plan?<<}{>>Use the April plan<<} is good.\n"
+c1: session s39 | you: Address this comment: Use the April plan [sel: plan] | claude: Noted. [No changes to the file]

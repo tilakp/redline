@@ -1,0 +1,20 @@
+b1: "# Plan for <May>\n\nSome **bold** and a [link](https://example.com).\n\n- one\n- two" | html: "<h1>Plan for &lt;May&gt;</h1>\n<p>Some <strong>bold</strong> and a <a href=\"https://example.com\">link</a>.</p>\n<ul><li>one</li><li>two</li></ul>"
+s1: write | count: 13 words
+s2: write | tracked bar | count: 11 words | send: 1 open comment, 1 tracked change (the copy has the new text), “[Name]”, “TBD”
+w1: We meet on |Monday at TBD. The oldnew plan.
+w1s: write | tracked bar | count: 11 words | send: 1 open comment, 1 tracked change (the copy has the new text), “[Name]”, “TBD”
+w2: [oldnew]
+w3: [[Name]]
+w4: [TBD]
+w5: We meet on |Monday at TBD. The oldnew plan.
+s3: write | tracked bar | count: 11 words | send: 1 open comment, 1 tracked change (the copy has the new text), “[Name]”
+b2: "Dear [Name]," | html: "<p>Dear [Name],</p>"
+s4: write | tracked bar | count: 2 of 11 words | send: “[Name]”
+s5: write | tracked bar | count: 2 of 11 words
+<title>Plan for &lt;May></title>
+<body>
+<h1>Plan for &lt;May&gt;</h1>
+<p>Some <strong>bold</strong> and a <a href="https://example.com">link</a>.</p>
+<ul><li>one</li><li>two</li></ul>
+</body>
+%PDF-

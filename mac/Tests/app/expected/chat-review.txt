@@ -1,0 +1,17 @@
+r1: first responder GrowingText
+s1: review | Claude made 1 change | read-only | count: 11 words
+c1: session sess-1 | you: Make it April | claude: I changed the month. [1 change to review]
+s2: review | Claude made 1 change | popup: A month is more exact | read-only | count: 11 words
+s3: write | count: 11 words
+c2: session sess-1 | you: Make it April | claude: I changed the month. [1 change to review] | note: You rejected 1 change. {"The user rejected these changes. Keep the user\'s wording:\n- you changed \"The meeting is in spring. We will talk about\" to \"The meeting is in April. We will talk about\""}
+f1: "The meeting is in spring. We will talk about the plan.\n"
+s4: review | Claude made 1 change | read-only | count: 12 words
+c3: session sess-2 | you: Make it April | claude: I changed the month. [1 change to review] | note: You rejected 1 change. {"The user rejected these changes. Keep the user\'s wording:\n- you changed \"The meeting is in spring. We will talk about\" to \"The meeting is in April. We will talk about\""} (sent) | you: Say which plan | claude: Added new. [1 change to review]
+s5: review | Claude made 1 change | popup: Says which plan | read-only | count: 12 words
+c4: session sess-2 | you: Make it April | claude: I changed the month. [1 change to review] | note: You rejected 1 change. {"The user rejected these changes. Keep the user\'s wording:\n- you changed \"The meeting is in spring. We will talk about\" to \"The meeting is in April. We will talk about\""} (sent) | you: Say which plan | claude: Added new. [1 change to review]
+f2: "The meeting is in spring. We will talk about the new plan.\n"
+c5: session sess-2, working | you: Make it April | claude: I changed the month. [1 change to review] | note: You rejected 1 change. {"The user rejected these changes. Keep the user\'s wording:\n- you changed \"The meeting is in spring. We will talk about\" to \"The meeting is in April. We will talk about\""} (sent) | you: Say which plan | claude: Added new. [1 change to review] | you: Slow one
+o1: "The meeting is in spring. We will talk about the new plan.\n"
+o2: "Another draft.\n"
+c6: session none | 
+s6: write | count: 2 words

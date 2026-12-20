@@ -1,0 +1,16 @@
+c0: write | tracked bar | count: 17 words
+c1: write | tracked bar | count: 17 words · 5 seconds to read · 1 question
+c2: write | tracked bar | count: 3 of 17 words · 5 seconds to read · 0 questions
+r1: write | tracked bar | speaking: Is the plan lateready? | reading | count: 17 words · 5 seconds to read · 1 question
+r2: write | tracked bar | count: 17 words · 5 seconds to read · 1 question
+r3: write | tracked bar | speaking: The team agrees with it. | reading | count: 5 of 17 words · 5 seconds to read · 0 questions
+r4: write | tracked bar | count: 5 of 17 words · 5 seconds to read · 0 questions
+r5: write | tracked bar | speaking: A second paragraph here. | reading | count: 17 words · 5 seconds to read · 1 question
+r5b: write | tracked bar | speaking: A second paragraph here. | reading | count: 17 words · 5 seconds to read · 1 question
+r6: write | tracked bar | count: 17 words · 5 seconds to read · 1 question
+p1: write | tracked bar | preview | read-only | count: 17 words · 5 seconds to read · 1 question
+p2: write | tracked bar | count: 17 words · 5 seconds to read · 1 question
+p3: write | tracked bar | count: 1 of 17 words · 5 seconds to read · 0 questions
+p3s: [lateready]
+p4: write | tracked bar | count: 17 words · 5 seconds to read · 1 question
+p4d: "We will ship soon. Is the plan ready? The team {==agrees==}{>>Sure?<<} with it.\n\nAx second paragraph here.\n"

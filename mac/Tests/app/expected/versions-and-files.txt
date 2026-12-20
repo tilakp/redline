@@ -1,0 +1,21 @@
+e1: "The team {--will meet --}{++meets ++}on {--Monday--}{++Tuesday++} to {--talk about--}{++discuss++} the budget.\n\nSecond paragraph.\n"
+e1s: write | count: 13 words
+e2: "The team will meet on Monday to talk about the budget.\n\nSecond paragraph.\n"
+c1: "The team will meet on {--Monday--}{++Tuesday++} to talk about the budget.\n\nSecond paragraph{++ here++}.\n"
+c2: "The team will meet on Monday to talk about the budget.\n\nSecond paragraph.\n"
+v1: second version (TIME) | first version (TIME)
+v2: "The team will meet on {--Monday--}{++Friday++} to talk about the budget.\n\nSecond paragraph.\n"
+v2s: write | tracked bar | count: 13 words
+v3: "The team will meet on Monday to talk about the budget.\n\nSecond paragraph.\n"
+n1: TODAY notes-from-the-call-budget-and.md
+n2: "Notes from the call: budget and hiring\nMore text.\n"
+m1: moved.md
+$W/drafts/TODAY notes-from-the-call-budget-and.md: no
+$W/drafts/sub/moved.md: yes
+g1: write | count: 9 words | missing: This file was moved or deleted. Your text is kept here.
+$W/drafts/sub/moved.md: no
+g2: write | count: 12 words
+g3: "Typed while gone. Notes from the call: budget and hiring\nMore text.\n"
+g4: saved.md
+g5: write | count: 12 words
+g6: "Typed while gone. Notes from the call: budget and hiring\nMore text.\n"

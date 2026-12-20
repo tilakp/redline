@@ -1,0 +1,7 @@
+s1: review | Claude made 1 change · resolved 1 comment | read-only | count: 11 words
+l1: Smithers | Check the name. | Resolved · 1 | profits skyrocketed | @claude avoid weasel words | Claude | Changed 'skyrocketed' to 'rose'. | Resolved by Claude · 2026-01-05
+l2: profits skyrocketed | @claude avoid weasel words | Smithers | Check the name.
+s2: review | Claude made 1 change · 0 undecided | popup | read-only | count: 11 words
+l3: profits skyrocketed | @claude avoid weasel words | Ask Claude | Reply | Resolve | Smithers | Check the name. | Ask Claude | Reply | Resolve
+s3: write | count: 11 words
+f3: "# Report\n\nThe {==profits skyrocketed==}{>>@claude avoid weasel words<<} this year. {==Smithers==}{>>Check the name.<<} led the team.\n"

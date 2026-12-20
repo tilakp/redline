@@ -1,0 +1,12 @@
+closed: 
+open: highlight | Which one? | Claude | This one. | Ask Claude | Reply | Resolve | Comment at a point | Check this. | Ask Claude | Reply | Resolve
+box: first responder GrowingText
+added: "# A test draft\n\nWe ship in spring. {==Prices==}{>>Which prices?<<} are low.\n\nA second paragraph with a {==highlight==}{>>Which one?<<}{>>Claude: This one.<<} and a note{>>Check this.<<} here.\n"
+after-add: Prices | Which prices? | Ask Claude | Reply | Resolve | highlight | Which one? | Claude | This one. | Ask Claude | Reply | Resolve | Comment at a point | Check this. | Ask Claude | Reply | Resolve
+reply: first responder GrowingText
+replied: "# A test draft\n\nWe ship in spring. {==Prices==}{>>Which prices?<<}{>>Lower than last year.<<} are low.\n\nA second paragraph with a {==highlight==}{>>Which one?<<}{>>Claude: This one.<<} and a note{>>Check this.<<} here.\n"
+resolved: "# A test draft\n\nWe ship in spring. {==Prices==}{>>Which prices?<<}{>>Lower than last year.<<} are low.\n\nA second paragraph with a highlight and a note{>>Check this.<<} here.\n"
+after-resolve: Prices | Which prices? | Lower than last year. | Ask Claude | Reply | Resolve | Comment at a point | Check this. | Ask Claude | Reply | Resolve | Resolved · 1 | highlight | Which one? | Claude | This one. | Resolved by you · TODAY | Delete
+undo-resolve: "# A test draft\n\nWe ship in spring. {==Prices==}{>>Which prices?<<}{>>Lower than last year.<<} are low.\n\nA second paragraph with a {==highlight==}{>>Which one?<<}{>>Claude: This one.<<} and a note{>>Check this.<<} here.\n"
+disk: "# A test draft\n\nWe ship in spring. {==Prices==}{>>Which prices?<<}{>>Lower than last year.<<} are low.\n\nA second paragraph with a highlight and a note{>>Check this.<<} here.\n"
+disk-undo-delete: "# A test draft\n\nWe ship in spring. {==Prices==}{>>Which prices?<<}{>>Lower than last year.<<} are low.\n\nA second paragraph with a highlight and a note{>>Check this.<<} here.\n\n<!-- resolved-comments\n{\"quote\":\"highlight\",\"thread\":[\"Which one?\",\"Claude: This one.\"],\"by\":\"you\",\"date\":\"TODAY\"}\n-->\n"

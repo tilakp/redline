@@ -1,0 +1,6 @@
+f0: focus "# Long", caret line 44 pt from the middle
+Which team?: a click on GrowingText
+f1: focus "The {==team doubled==}{>>Which team?<<}{>>Claude: The design team?<<} this spring. ", caret line at the middle
+team doubled: at the middle
+edge Need a number.: a click on ItemView
+f2: focus "The {==budget grew==}{>>Need a number.<<} last year. ", caret line at the middle

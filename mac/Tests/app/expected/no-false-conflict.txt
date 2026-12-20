@@ -1,0 +1,3 @@
+s1: write | count: 6 words
+s2: review | Claude made 1 change | read-only | count: 6 words
+f2: "# T\n\nThe text is there.\n\n<!-- resolved-comments\n{\"quote\":\"x\",\"thread\":[\"a\"],\"by\":\"you\",\"date\":\"2026-01-05\"}\n-->"
