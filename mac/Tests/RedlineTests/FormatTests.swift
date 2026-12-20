@@ -218,6 +218,18 @@ func marks(_ s: NSAttributedString) -> String {
     }
 
     /// You reject the change that resolved a comment: the comment is open again, and the log has no line for it.
+    @Test func aDecisionStaysWhenTheFileChangesAgain() {
+        let base = "The plan is good. We meet on Friday.\n"
+        let first = ReviewController(baseline: base, current: "The plan is great. We meet on Monday.\n")
+        let i = first.segs.firstIndex { $0.ins == "great" }!
+        first.segs[i].d = .reject
+        let again = ReviewController(baseline: base, current: "The plan is great. We meet on Monday.\nP.S. More.\n")
+        again.keepDecisions(of: first)
+        #expect(again.segs.filter { $0.d == .reject }.map(\.ins) == ["great"])
+        #expect(again.segs.filter { $0.isChange && $0.d == nil }.count == again.changeCount - 1)
+        #expect(again.result() == "The plan is good. We meet on Monday.\nP.S. More.\n")
+    }
+
     @Test func aRejectedResolutionLeavesNoLogLine() {
         let base = "The {==fourth season skyrocketed==}{>>@claude avoid weasel words<<} in views.\n"
         let line = #"{"quote":"fourth season skyrocketed","thread":["@claude avoid weasel words","Claude: Changed it to 'rose'."],"by":"Claude","date":"2026-12-19"}"#

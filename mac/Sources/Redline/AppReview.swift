@@ -50,12 +50,14 @@ extension AppController {
         guard let base = baseline else { return }
         let y = scroll.contentView.bounds.origin.y
         if mode == .write { keepReply() }
+        let old = mode == .review ? review : nil  // the file changed again during the review
         mode = .review
         rewrite = nil
         rewriteBar.isHidden = true
         let r = ReviewController(baseline: base, current: current)
+        if let old { r.keepDecisions(of: old) }
         review = r
-        noteClaudeComments(base, current)
+        noteClaudeComments(old?.current ?? base, current)  // only what is new since the last text
         navIndex = nil
         log = r.log
         hidePopup()

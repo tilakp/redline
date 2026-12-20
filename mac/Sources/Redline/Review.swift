@@ -75,6 +75,7 @@ enum Store {
 /// The review of changes that another app made: the old and the new words of each change. You accept or reject each one.
 final class ReviewController {
     var segs: [Diff.Seg]
+    let current: String         // the file text that this review shows
     let log: [String]           // the log of the new text; a line goes only when its comment is in the text again
     private let baseLog: [String]
     /// Where each change starts in the text of the review, and how long it is there now.
@@ -90,6 +91,16 @@ final class ReviewController {
         segs = Diff.segments(b.body, c.body)
         log = c.log
         baseLog = b.log
+        self.current = current
+    }
+
+    /// The file changed again during the review: a change that is still there (the same old and new words) keeps your decision.
+    func keepDecisions(of old: ReviewController) {
+        var decided = old.segs.filter { $0.isChange && $0.d != nil }
+        for i in segs.indices where segs[i].isChange {
+            guard let k = decided.firstIndex(where: { $0.del == segs[i].del && $0.ins == segs[i].ins }) else { continue }
+            segs[i].d = decided.remove(at: k).d
+        }
     }
 
     var changeCount: Int { segs.filter(\.isChange).count }
