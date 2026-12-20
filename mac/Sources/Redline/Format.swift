@@ -24,16 +24,18 @@ enum Format {
     private static func re(_ p: String, _ o: NSRegularExpression.Options = []) -> NSRegularExpression {
         try! NSRegularExpression(pattern: p, options: o)
     }
-    static let comments = re(#"\{==([\s\S]*?)==\}((?:\{>>[\s\S]*?<<\})+)|((?:\{>>[\s\S]*?<<\})+)"#)
+    /// The words of a highlight do not go across "==}": a highlight with no comment stays text.
+    static let comments = re(#"\{==((?:(?!==\})[\s\S])*?)==\}((?:\{>>[\s\S]*?<<\})+)|((?:\{>>[\s\S]*?<<\})+)"#)
     static let oneComment = re(#"\{>>([\s\S]*?)<<\}"#)
     static let changes = re(#"\{\+\+([\s\S]*?)\+\+\}|\{--([\s\S]*?)--\}"#)
-    static let log = re(#"\n*<!-- resolved-comments\n([\s\S]*?)-->\s*$"#)
+    /// The last log block (a text can show one as an example), with "\n" or "\r\n" line ends.
+    static let log = re(#"(?:\n*<!-- resolved-comments\n|(?:\r\n)*<!-- resolved-comments\r\n)((?:(?!<!-- resolved-comments\r?\n)[\s\S])*?)-->\s*$"#)
 
     /// The text before the log, and the log lines: one JSON object each, as they are in the file.
     static func splitLog(_ raw: String) -> (body: String, log: [String]) {
         let ns = raw as NSString
         guard let m = log.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)) else { return (raw, []) }
-        let lines = ns.substring(with: m.range(at: 1)).components(separatedBy: "\n")
+        let lines = ns.substring(with: m.range(at: 1)).components(separatedBy: "\n").map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         return (ns.substring(to: m.range.location) + "\n", lines)
     }

@@ -28,6 +28,30 @@ func marks(_ s: NSAttributedString) -> String {
         #expect(d.log.isEmpty)
     }
 
+    @Test func anExampleOfTheLogInTheTextStaysText() {
+        let line = #"{"quote":"real","thread":["a","Claude: Done."],"by":"Claude","date":"2026-12-19"}"#
+        let body = "# How the log works\n\nThe app writes this:\n\n```\n<!-- resolved-comments\n{\"quote\":\"x\"}\n-->\n```\n\nMore text after the example.\n"
+        let raw = body + "\n<!-- resolved-comments\n" + line + "\n-->\n"
+        let d = Format.parse(raw)
+        #expect(d.text.string == body)
+        #expect(d.log == [line])
+        #expect(Format.serialize(d.text, log: d.log) == raw)
+    }
+
+    @Test func aHighlightWithNoCommentStaysText() {
+        let raw = "Keep {==this==} plain. Then {==that==}{>>Why?<<} here.\n"
+        let d = Format.parse(raw)
+        #expect(marks(d.text) == "Keep {==this==} plain. Then [hl:that|Why?] here.\n")
+        #expect(Format.serialize(d.text, log: d.log) == raw)
+    }
+
+    @Test func aLogWithWindowsLineEndsIsFound() {
+        let line = #"{"quote":"x","thread":["a"],"by":"you","date":"2026-12-19"}"#
+        let d = Format.parse("# T\r\n\r\nThe {==plan==}{>>Final?<<} is good.\r\n\r\n<!-- resolved-comments\r\n" + line + "\r\n-->\r\n")
+        #expect(d.log == [line])
+        #expect(marks(d.text) == "# T\r\n\r\nThe [hl:plan|Final?] is good.\n")
+    }
+
     @Test func highlightWithAThread() {
         let d = Format.parse("We ship {==in spring==}{>>Which month?<<}{>>Claude: April.<<} now.")
         #expect(marks(d.text) == "We ship [hl:in spring|Which month?|Claude: April.] now.")
