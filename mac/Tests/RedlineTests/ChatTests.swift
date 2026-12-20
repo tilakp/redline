@@ -47,6 +47,17 @@ import Testing
         #expect(lines.1 == "one\ntwo\nend")
     }
 
+    @Test func aProgramThatStopsBeforeItReadsItsInputGivesAnError() async {
+        // more input than a pipe holds, for a program that does not read it: the app must not stop (SIGPIPE)
+        let r = await withCheckedContinuation { (done: CheckedContinuation<Result<String, RunError>, Never>) in
+            Run.process(["/bin/sh", "-c", "exit 3"], in: URL(fileURLWithPath: "/tmp"), input: String(repeating: "x", count: 1_000_000)) {
+                done.resume(returning: $0)
+            }
+        }
+        guard case .failure(let e) = r else { Issue.record("no error"); return }
+        #expect(e.message == "exit 3")
+    }
+
     @Test func theLastListOfTheReplyCounts() {
         #expect(Ask.lastList("Done.\n[{\"new\":\"a\"}]\nWait, a fix:\n[{\"new\":\"b\",\"why\":\"c\"}]") == [["new": "b", "why": "c"]])
         #expect(Ask.lastList("No list here") == nil)

@@ -151,6 +151,9 @@ enum Run {
     /// The claude command; tests give a script of their own (REDLINE_CLAUDE).
     static var claude: [String] { ProcessInfo.processInfo.environment["REDLINE_CLAUDE"].map { [$0] } ?? ["/usr/bin/env", "claude"] }
 
+    /// A program that stops before it reads all of its input must not stop the app: the write gives an error, not SIGPIPE.
+    private static let noPipeSignal: Void = { _ = signal(SIGPIPE, SIG_IGN) }()
+
     /// `line`, if given, gets each line of the output on the main thread as the program prints it (before `done`).
     @discardableResult
     static func process(_ command: [String], in dir: URL, input: String? = nil, line: ((String) -> Void)? = nil,
@@ -163,13 +166,14 @@ enum Run {
         p.standardOutput = out
         p.standardError = err
         p.standardInput = inp
+        _ = noPipeSignal
         DispatchQueue.global().async {
             do { try p.run() } catch {
                 let msg = error.localizedDescription
                 DispatchQueue.main.async { done(.failure(RunError(message: msg))) }
                 return
             }
-            if let input { inp.fileHandleForWriting.write(Data(input.utf8)) }
+            if let input { try? inp.fileHandleForWriting.write(contentsOf: Data(input.utf8)) }
             try? inp.fileHandleForWriting.close()
             // both pipes at the same time: a full stderr pipe must not stop the program
             var e = Data()
