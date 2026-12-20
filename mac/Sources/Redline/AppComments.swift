@@ -51,8 +51,13 @@ extension AppController {
     // MARK: the threads
 
     /// Draws the list of comments again: the open threads, then the resolved ones (the last one first).
+    /// Only when you see the list (showSidebar draws it when it opens): with many comments, drawing takes long.
     func renderComments() {
         guard sidebar != nil else { return }
+        guard sidebarOpen, sidebar.tab == .comments else {
+            shownComments = ""
+            return setCommentsTitle(mode == .write ? editor.anchors().count : mode == .review ? review?.threads().count ?? 0 : 0)
+        }
         let font = sideFont
         var views: [NSView] = []
         threadItems = [:]
@@ -89,9 +94,30 @@ extension AppController {
             views.append(item)
         }
         sidebar.list.set(views)
+        setCommentsTitle(n)
+        shownComments = mode == .write ? commentsKey() : ""
+    }
+
+    private func setCommentsTitle(_ n: Int) {
         let title = n > 0 ? "Comments (\(n))" : "Comments"
         commentsButton.title = title
         sidebar.commentsTab.title = title
+    }
+
+    /// After a pause in typing (you can type in the words of a highlight, or delete them): the list is drawn again
+    /// only if the words on it changed.
+    func refreshComments() {
+        guard sidebar != nil, sidebarOpen, sidebar.tab == .comments, mode == .write else { return renderComments() }
+        if commentsKey() != shownComments { renderComments() }
+    }
+
+    /// The words of the open threads and of the log, in short: the same key, the same list.
+    private func commentsKey() -> String {
+        var key = ""
+        for a in editor.anchors() {
+            key += "\(ObjectIdentifier(a.thread).hashValue) \(editor.quote(a))\u{1}" + a.thread.comments.joined(separator: "\u{1}") + "\u{0}"
+        }
+        return key + log.joined(separator: "\u{1}")
     }
 
     private func padded(_ v: NSView, top: CGFloat = 14) -> NSView {

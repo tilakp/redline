@@ -75,6 +75,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var scrollToSidebar: NSLayoutConstraint!
     var commentsButton: NSButton!
     var threadItems: [ObjectIdentifier: ItemView] = [:]
+    var shownComments = ""  // the key of the comments that the side bar shows (refreshComments)
     var activeThread: CommentThread?
     var flashTimer: Timer?
     var pendingComment: (NSRange, String)?
@@ -392,6 +393,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         editor.column = Look.columnWidth(size)
         editor.restyle(Look.base(font: Look.font(defaults.string(forKey: "font") ?? "duo", size: size)))
         renderChat()
+        renderComments()
         switch defaults.string(forKey: "theme") {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -512,7 +514,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let text = mode == .review ? Format.plain(Format.splitLog(lastText ?? "").body) : Format.finalText(editor.store)
         total = Self.measure(text)
         showWords()
-        renderComments()
+        refreshComments()
         let changes = mode == .review ? 0 : Tracking.changes(in: editor.store).count
         changeBar.isHidden = changes == 0
         if changes == 0 { setPreview(false) }
