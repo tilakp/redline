@@ -151,7 +151,7 @@ Their windows never show on the screen.
 The app tests run the real app through tasks such as "ask Claude about a comment, reject the change, click the comment card".
 Each test gives the app the steps of its test hook, and compares what the app shows with `mac/Tests/app/expected/`.
 The tests use a copy of the app with its own app ID, settings and storage, and a fake `claude` that gives fixed replies.
-They make no sound and do not touch your clipboard, settings or drafts. Their window shows, but it does not take the keyboard.
+They make no sound and do not touch your clipboard, settings or drafts. The test app shows nothing on the screen, has no Dock icon and does not take the keyboard.
 To run some of the tests, give words of their names: `mac/Tests/app/run.sh review comment`.
 After a correct change to what the app shows, `--update` writes the new expected output.
 

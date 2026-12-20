@@ -69,5 +69,6 @@ if args.count == 4, args[1] == "--style" {
 let app = NSApplication.shared
 let controller = AppController()
 app.delegate = controller
-app.setActivationPolicy(.regular)
+// a test run has no Dock icon and no menu bar, and is not in the app switcher
+app.setActivationPolicy(ProcessInfo.processInfo.environment["REDLINE_TEST"] == nil ? .regular : .accessory)
 app.run()

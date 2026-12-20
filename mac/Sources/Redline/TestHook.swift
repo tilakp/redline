@@ -293,7 +293,7 @@ final class TestHook {
                 let f = fields(sheet)[n - 1]
                 if let t = f as? NSTextView { t.string = value } else if let t = f as? NSTextField {
                     t.stringValue = value  // as typing: the field's delegate hears of it (the search of a picker)
-                    (t.delegate as? NSControlTextEditingDelegate)?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: t))
+                    t.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: t))
                 }
             } else { log += "no field: \(arg)\n" }
         case "marks":  // the marks of the style check (words and reason), the button, and the first syntax colors

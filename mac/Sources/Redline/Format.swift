@@ -148,7 +148,8 @@ enum Format {
         return joinLog(out, log)
     }
 
-    static func commentText(_ cs: [String]) -> String { cs.map { "{>>" + $0 + "<<}" }.joined() }
+    /// A comment cannot hold its own end mark: "<<}" in its words is written as "<< }".
+    static func commentText(_ cs: [String]) -> String { cs.map { "{>>" + $0.replacingOccurrences(of: "<<}", with: "<< }") + "<<}" }.joined() }
 
     // MARK: the log of resolved comments
 

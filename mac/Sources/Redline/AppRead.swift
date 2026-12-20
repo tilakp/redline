@@ -103,7 +103,8 @@ extension AppController {
 }
 
 /// Speaks sentences one after the other with the voice of macOS, and tells which one it speaks.
-final class Reader: NSObject, AVSpeechSynthesizerDelegate {
+/// Its state is used only on the main thread: the call of the synthesizer goes there first.
+final class Reader: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
     private let synth = AVSpeechSynthesizer()
     private var list: [(NSRange, String)]
     private let silent: Bool

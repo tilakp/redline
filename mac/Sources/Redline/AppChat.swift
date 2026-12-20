@@ -18,7 +18,7 @@ extension AppController {
         v.onLink = { [weak self] l in self?.chatLink(l) }
         v.onAddRule = { [weak self] r in self?.addRule(r) }
         v.onSkipRule = { [weak self] r in self?.dropRule(r) }
-        v.onEscape = { [weak self] in self.map { $0.window.makeFirstResponder($0.editor) } }
+        v.onEscape = { [weak self] in if let self { self.window.makeFirstResponder(self.editor) } }
         // the height of the request box: drag the line above it; a double-click brings back the default
         v.input.minHeight = CGFloat(defaults.double(forKey: "ask"))
         var start: CGFloat = 64
@@ -154,8 +154,8 @@ extension AppController {
         renderChat()
         say("Claude is working… (⌘. to stop)")
         let system = Ask.rules + "\nToday is \(Format.today())." + sheetRules()
-        Run.git(["add", "--", name], in: dir) {
-            Run.git(["commit", "-qm", "you: \(name) before edit", "--", name], in: dir) { [weak self] in
+        Run.git(["add", "--", name], in: dir) { [weak self] in
+            Run.git(["commit", "-qm", "you: \(name) before edit", "--", name], in: dir) {
                 self?.runClaude(prompt, system: system, instruction: instruction, url: url, retried: false)
             }
         }

@@ -121,7 +121,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     // MARK: start
 
+    /// A test run must not get your keys: if macOS makes it the active app (when the app in front quits), it gives up the focus.
+    func applicationDidBecomeActive(_ note: Notification) {
+        if env["REDLINE_TEST"] != nil { NSApp.deactivate() }
+    }
+
     func applicationDidFinishLaunching(_ note: Notification) {
+        Places.moveOld(in: defaults)
         defaults.register(defaults: ["size": Double(Look.defaultSize), "font": "duo", "theme": "", "focus": "", "panel": 380.0, "ask": 64.0,
                                      "spelling": true, "grammar": true, "dashes": false,
                                      "quotes": NSSpellChecker.isAutomaticQuoteSubstitutionEnabled,
@@ -585,7 +591,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         show(text)
         showSidebar(nil)  // each file opens for writing: comments show only when you ask
         if mode == .write {
-            let at = min(defaults.integer(forKey: "place:" + u.path), editor.store.length)
+            let at = min(Places.get(u.path, in: defaults), editor.store.length)
             editor.setSelectedRange(NSRange(location: at, length: 0))
             editor.scrollRangeToVisible(editor.selectedRange())
         } else {
@@ -605,7 +611,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     private func rememberPlace() {
-        if let url, let editor, mode == .write { defaults.set(editor.selectedRange().location, forKey: "place:" + url.path) }
+        if let url, let editor, mode == .write { Places.set(editor.selectedRange().location, url.path, in: defaults) }
     }
 
     /// Another app (Claude, git, a sync service) changed the file: you review the changes.
@@ -874,4 +880,41 @@ private final class Fade: NSView {
             .draw(in: NSRect(x: 0, y: bar.maxY, width: bounds.width, height: bounds.height - bar.height), angle: -90)
     }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// The caret place of each file that you opened, for the 200 files that you were in last.
+/// One settings key, "places": the path of a file → [place, time].
+enum Places {
+    static func get(_ path: String, in d: UserDefaults) -> Int {
+        (d.dictionary(forKey: "places")?[path] as? [Double])?.first.map { Int($0) } ?? 0
+    }
+
+    static func set(_ at: Int, _ path: String, in d: UserDefaults) {
+        var all = d.dictionary(forKey: "places") as? [String: [Double]] ?? [:]
+        all[path] = [Double(at), Date().timeIntervalSince1970]
+        d.set(newest(all), forKey: "places")
+    }
+
+    /// Before, each file had a key of its own, "place:<path>": these places go into the list, as the oldest ones.
+    static func moveOld(in d: UserDefaults) {
+        let old = d.dictionaryRepresentation().filter { $0.key.hasPrefix("place:") }
+        guard !old.isEmpty else { return }
+        d.set(newest(merged(old, into: d.dictionary(forKey: "places") as? [String: [Double]] ?? [:])), forKey: "places")
+        old.keys.forEach(d.removeObject)
+    }
+
+    static func merged(_ old: [String: Any], into all: [String: [Double]]) -> [String: [Double]] {
+        var all = all
+        for (key, value) in old {
+            let path = String(key.dropFirst("place:".count))
+            if all[path] == nil, let at = value as? Int { all[path] = [Double(at), 0] }
+        }
+        return all
+    }
+
+    /// Only the places of the files that you were in last.
+    static func newest(_ all: [String: [Double]], most: Int = 200) -> [String: [Double]] {
+        guard all.count > most else { return all }
+        return Dictionary(uniqueKeysWithValues: all.sorted { ($0.value.last ?? 0) > ($1.value.last ?? 0) }.prefix(most).map { ($0.key, $0.value) })
+    }
 }

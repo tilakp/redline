@@ -93,7 +93,7 @@ extension AppController {
             return Ask.inWords(i > 0 ? segs[i - 1].eq : nil, segs[i].del, segs[i].ins, i + 1 < segs.count ? segs[i + 1].eq : nil)
         }
         noteDecision(rejected, accept: false, all: all == .reject && r.changeCount > 1)
-        enterWrite(result, caret: defaults.integer(forKey: "place:" + url.path))
+        enterWrite(result, caret: Places.get(url.path, in: defaults))
         learnRules()
         if let (quote, text) = pendingReply {
             pendingReply = nil
@@ -309,8 +309,8 @@ extension AppController {
 
     @objc func copyMine(_ sender: Any?) {
         guard let url, let (text, _) = Store.backup(url) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(Format.splitLog(text).body, forType: .string)
+        board.clearContents()
+        board.setString(Format.splitLog(text).body, forType: .string)
         say("Your version is copied")
     }
 

@@ -1,0 +1,4 @@
+s1: review | Claude made 1 change | banner: The file changed while you were typing. Your version is kept. | read-only | count: 6 words
+b1: "# Notes\n\nThe plan is ready. We start Monday.\n" | html: ""
+s2: write | count: 9 words
+f1: "# Notes\n\nThe plan is ready. We start Monday.\n"

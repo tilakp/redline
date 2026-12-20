@@ -46,7 +46,8 @@ app() {
     pid=$!
     for i in $(seq 1 "${LIMIT:-60}"); do kill -0 $pid 2> /dev/null || break; sleep 0.5; done
     if kill -0 $pid 2> /dev/null; then echo "(the app did not end in time: stopped)"; kill $pid; fi
-    cat "$out" 2> /dev/null || echo "(no output: the app stopped before the end of the steps)"
+    wait $pid 2> /dev/null; local code=$?
+    cat "$out" 2> /dev/null || echo "(no output: the app stopped before the end of the steps, exit code $code)"
 }
 # fake ask-1 <<'EOF': what the fake claude does for the first chat request (ask-n), or the first short call (ai-n)
 fake() { cat > "$W/fake/$1.sh"; }

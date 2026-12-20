@@ -52,6 +52,14 @@ func marks(_ s: NSAttributedString) -> String {
         #expect(marks(d.text) == "# T\r\n\r\nThe [hl:plan|Final?] is good.\n")
     }
 
+    @Test func aCommentCanHoldItsEndMark() {
+        let t = NSMutableAttributedString(string: "We ship in spring.\n")
+        t.addAttribute(.thread, value: CommentThread(["Use <<} here"]), range: NSRange(location: 11, length: 6))
+        let raw = Format.serialize(t, log: [])
+        #expect(raw == "We ship in {==spring==}{>>Use << } here<<}.\n")
+        #expect(marks(Format.parse(raw).text) == "We ship in [hl:spring|Use << } here].\n")
+    }
+
     @Test func highlightWithAThread() {
         let d = Format.parse("We ship {==in spring==}{>>Which month?<<}{>>Claude: April.<<} now.")
         #expect(marks(d.text) == "We ship [hl:in spring|Which month?|Claude: April.] now.")

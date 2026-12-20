@@ -48,9 +48,9 @@ extension AppController {
     @objc func openDraft(_ sender: Any?) {
         guard let dir = draftsFolder(ask: true) else { return }
         let current = url?.resolvingSymlinksInPath().path
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let files = Self.drafts(in: dir).filter { $0.path != current }.sorted { $0.date > $1.date }
-            DispatchQueue.main.async { [weak self] in self?.showDrafts(files) }
+            DispatchQueue.main.async { self?.showDrafts(files) }
         }
     }
 
