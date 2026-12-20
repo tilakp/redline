@@ -1,4 +1,4 @@
-budget grew: 1969 pt from the middle
+budget grew: below the viewport
 Need a number.: a click on GrowingText
 budget grew: at the middle
 r1: first responder EditorView

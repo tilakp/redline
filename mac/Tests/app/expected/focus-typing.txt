@@ -5,4 +5,4 @@ text: "# Focus test\n\nThe so in are prices clear spring. A in team goal the fas
 arrows: the page moves, smoothly
 after-arrows: focus "With can fast prices ship we so can low the team.", caret line at the middle
 paragraph: focus "The so in are prices clear spring. A in team goal the fast. With can fast prices ship we so can low the team.", caret line at the middle
-off: focus "(none)", caret line -145 pt from the middle
+off: focus "(none)", caret line above the middle

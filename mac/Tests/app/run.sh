@@ -54,13 +54,18 @@ fake() { cat > "$W/fake/$1.sh"; }
 # repo <folder> [message]: makes the folder a git repository with one commit
 repo() { git -C "$1" init -q && git -C "$1" add -A && git -C "$1" -c user.name=test -c user.email=test@example.invalid commit -qm "${2:-init}"; }
 
-# The parts of an output that change from run to run: the folder, dates and times, a point or two of layout.
+# The parts of an output that change from run to run: the folder, dates and times, model availability and window geometry.
 clean() {
     sed -E -e "s|$1|\$W|g" \
         -e 's/ \([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\)/ (TIME)/g' \
         -e "s/$(date +%Y-%m-%d)/TODAY/g" \
         -e 's/\(([^()·]+) · ([^()·]+\.md)\)/(DATE · \2)/g' \
-        -e 's/(caret line )?-?[0-3] pt from the middle/\1at the middle/g'
+        -e '/^d2: Settings /s/\[Apple Intelligence\] \| (on this Mac|not available: [^|]+) \|/[Apple Intelligence] | availability reported |/' \
+        -e 's/(: |, caret line )-?[0-3] pt from the middle$/\1at the middle/' \
+        -e 's/^(f0: focus "# Long", caret line )[1-9][0-9] pt from the middle$/\1below the middle/' \
+        -e 's/^budget grew: [1-9][0-9]{3,} pt from the middle$/budget grew: below the viewport/' \
+        -e 's/^(off: focus "\(none\)", caret line )-[1-9][0-9]{2} pt from the middle$/\1above the middle/' \
+        -e 's/^(L[0-9]+:) [0-9]+ pt from the top, (-?[0-9]+ pt from the bottom); insets [0-9]+\/0$/\1 \2/'
 }
 
 pass=0 fail=0 failed=()
