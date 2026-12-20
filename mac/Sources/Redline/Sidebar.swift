@@ -218,6 +218,7 @@ final class ItemList: NSScrollView {
 final class ItemView: FlippedView {
     var active = false { didSet { needsDisplay = true } }
     var hover: (Bool) -> Void = { _ in }
+    var click: (() -> Void)?                    // a click on the item, where no button or box takes it
     let stack = NSStackView()
 
     init(padding: CGFloat = 14) {
@@ -248,6 +249,7 @@ final class ItemView: FlippedView {
     }
     override func mouseEntered(with event: NSEvent) { hover(true) }
     override func mouseExited(with event: NSEvent) { hover(false) }
+    override func mouseDown(with event: NSEvent) { if let click { click() } else { super.mouseDown(with: event) } }
 
     override func draw(_ dirty: NSRect) {
         Look.line.setFill()
@@ -274,7 +276,12 @@ final class Label: NSTextField {
         setContentCompressionResistancePriority(.init(100), for: .horizontal)
     }
 
-    override func mouseDown(with event: NSEvent) { if let click { click() } else { super.mouseDown(with: event) } }
+    override func mouseDown(with event: NSEvent) {
+        if let click { return click() }
+        // in a card of the side bar, a click on these words is a click on the card too; the words stay selectable
+        (sequence(first: self as NSView, next: \.superview).lazy.compactMap { $0 as? ItemView }.first)?.click?()
+        super.mouseDown(with: event)
+    }
     override func resetCursorRects() { if click != nil { addCursorRect(bounds, cursor: .pointingHand) } }
 
     override func draw(_ dirty: NSRect) {
@@ -296,6 +303,7 @@ final class GrowingText: NSTextView {
     var done: (String) -> Void = { _ in }       // the editing ended
     var submit: ((String) -> Void)?             // Return, for a box that sends (the chat)
     var cancel: (() -> Void)?                   // Escape
+    var clicked: (() -> Void)?                  // a click that starts the editing
     var boxed = false                           // always a box, as the request box of the chat
     var minHeight: CGFloat = 0 { didSet { invalidateIntrinsicContentSize() } }
     var maxHeight: CGFloat = 10_000 { didSet { invalidateIntrinsicContentSize() } }
@@ -326,6 +334,11 @@ final class GrowingText: NSTextView {
         isAutomaticDashSubstitutionEnabled = false
         setContentHuggingPriority(.defaultHigh, for: .vertical)
         setContentCompressionResistancePriority(.required, for: .vertical)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if window?.firstResponder !== self { clicked?() }
+        super.mouseDown(with: event)
     }
 
     /// A new font for all of the text, also for the words that you type next.

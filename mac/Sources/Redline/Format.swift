@@ -78,6 +78,28 @@ enum Format {
         return ns as String
     }
 
+    /// The comment threads of a raw text: the commented words as they read ("" for a comment at a point), and the comments.
+    static func threads(_ text: String) -> [(quote: String, comments: [String])] {
+        let ns = text as NSString
+        return comments.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { m in
+            let quote = m.range(at: 1).location != NSNotFound ? plain(ns.substring(with: m.range(at: 1))) : ""
+            let list = m.range(at: 2).location != NSNotFound ? m.range(at: 2) : m.range(at: 3)
+            return (quote, commentList(ns.substring(with: list)))
+        }
+    }
+
+    /// The log without the lines of comments that are open in the text (body): you rejected the change that resolved one,
+    /// so that its thread does not show two times. A line is of an open comment when the words and the first comment are the same.
+    static func withoutOpen(_ log: [String], body: String) -> [String] {
+        let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let open = threads(body).compactMap { t in t.comments.first.map { (trim(t.quote), trim($0)) } }
+        guard !open.isEmpty else { return log }
+        return log.filter { line in
+            let e = parseLogLine(line), quote = trim(e.quote), first = e.thread.first.map(trim)
+            return !open.contains { $0.0 == quote && $0.1 == first }
+        }
+    }
+
     static func commentList(_ s: String) -> [String] {
         let ns = s as NSString
         return oneComment.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) }

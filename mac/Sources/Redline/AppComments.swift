@@ -70,7 +70,8 @@ extension AppController {
             n = reviewItems.count
         }
         if n == 0 { views.append(padded(Label("Select text and click ✱ Comment.", font: .systemFont(ofSize: 12)))) }
-        let resolved = log.map(Format.parseLogLine)
+        let lines = mode == .review ? review?.keptLog() ?? log : log  // in a review: with your decisions
+        let resolved = lines.map(Format.parseLogLine)
         if !resolved.isEmpty {
             let head = NSStackView(views: [Label("Resolved · \(resolved.count)", font: .systemFont(ofSize: 13), lines: 1)])
             if mode == .write, resolved.count > 1 {
@@ -84,7 +85,7 @@ extension AppController {
         resolvedItems = [:]
         for (i, e) in resolved.enumerated().reversed() {
             let item = resolvedItem(e, index: i, font)
-            resolvedItems[log[i]] = item
+            resolvedItems[lines[i]] = item
             views.append(item)
         }
         sidebar.list.set(views)
@@ -157,6 +158,7 @@ extension AppController {
         acts.spacing = 2
         item.add(acts)
         item.hover = { [weak self] on in self?.activate(thread, on) }
+        item.click = { [weak self] in self?.showInText(thread) }
         return item
     }
 
@@ -184,6 +186,7 @@ extension AppController {
     /// The editing of a line ended: the thread gets the lines as they are now. No lines: the comment goes, with no record.
     private func wire(_ g: GrowingText, item: ItemView, thread: CommentThread) {
         g.thread = thread
+        g.clicked = { [weak self] in self?.showInText(thread) }
         g.done = { [weak self, weak item] _ in
             guard let self, let item else { return }
             let fields = item.stack.arrangedSubviews.compactMap { $0.subviews.first as? GrowingText }
@@ -235,6 +238,7 @@ extension AppController {
         let q = Label(t.quote.isEmpty ? "Comment at a point" : t.quote, font: font, color: t.quote.isEmpty ? Look.dim : Look.text, lines: 1)
         if !t.quote.isEmpty { q.back = Look.highlight }
         q.click = { [weak self] in self?.showInReview(quote: t.quote) }
+        item.click = q.click
         item.add(q)
         for (c, new) in t.comments {
             let (label, body) = lineViews(c, font: font, editable: false, new: new)
@@ -265,10 +269,16 @@ extension AppController {
         flashTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in self?.activate(thread, false) }
     }
 
-    /// The comment in the text: in the middle of the window, with an outline for a moment.
+    /// The comment in the text: in the middle of the window, with an outline for a moment. In Focus, the caret goes to the
+    /// start of the commented words, so that their sentence is the one in focus.
     func showInText(_ thread: CommentThread) {
         guard let a = editor.anchors().first(where: { $0.thread === thread }), let r = editor.rect(of: a.range) else { return }
-        smooth.go(to: r.midY - scroll.contentView.bounds.height / 2)
+        if editor.focusMode != .off {
+            editor.setSelectedRange(NSRange(location: a.range.location, length: 0))
+            editor.centerCaret()
+        } else {
+            smooth.go(to: r.midY - scroll.contentView.bounds.height / 2)
+        }
         flash(thread)
     }
 

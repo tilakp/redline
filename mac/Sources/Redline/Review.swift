@@ -75,8 +75,8 @@ enum Store {
 /// The review of changes that another app made: the old and the new words of each change. You accept or reject each one.
 final class ReviewController {
     var segs: [Diff.Seg]
-    let log: [String]           // changes of the log are always kept
-    let newlyResolved: Int
+    let log: [String]           // the log of the new text; a line goes only when its comment is in the text again
+    private let baseLog: [String]
     /// Where each change starts in the text of the review, and how long it is there now.
     private var starts: [Int: Int] = [:]
     private var lengths: [Int: Int] = [:]
@@ -89,20 +89,26 @@ final class ReviewController {
         let b = Format.splitLog(baseline), c = Format.splitLog(current)
         segs = Diff.segments(b.body, c.body)
         log = c.log
-        newlyResolved = max(0, c.log.count - b.log.count)
+        baseLog = b.log
     }
 
     var changeCount: Int { segs.filter(\.isChange).count }
     var undecided: Int { segs.filter { $0.isChange && $0.d == nil }.count }
 
     /// The text of the file with the decisions. Undecided changes keep the new words, as in the web editor.
-    func result(all: Diff.Decision? = nil) -> String { Format.joinLog(Diff.result(segs, all: all), log) }
+    func result(all: Diff.Decision? = nil) -> String {
+        let body = Diff.result(segs, all: all)
+        return Format.joinLog(body, Format.withoutOpen(log, body: body))
+    }
+
+    /// The log with the decisions: you rejected the change that resolved a comment, so the comment is open again, not resolved.
+    func keptLog(all: Diff.Decision? = nil) -> [String] { Format.withoutOpen(log, body: Diff.result(segs, all: all)) }
 
     /// The words above the review: "Claude made 3 changes · resolved 1 comment · 2 undecided".
     var summary: String {
-        let n = changeCount, left = undecided
+        let n = changeCount, left = undecided, resolved = keptLog().filter { !baseLog.contains($0) }.count
         var s = "Claude made \(n) change\(n == 1 ? "" : "s")"
-        if newlyResolved > 0 { s += " · resolved \(newlyResolved) comment\(newlyResolved == 1 ? "" : "s")" }
+        if resolved > 0 { s += " · resolved \(resolved) comment\(resolved == 1 ? "" : "s")" }
         if left < n { s += " · \(left) undecided" }
         return s
     }
@@ -213,16 +219,8 @@ final class ReviewController {
 
     /// The comments of the text that Done keeps. A comment that is not in your text is new.
     func threads() -> [ReviewThread] {
-        func parse(_ text: String) -> [(String, [String])] {
-            let ns = text as NSString
-            return Format.comments.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { m in
-                let quote = m.range(at: 1).location != NSNotFound ? Format.plain(ns.substring(with: m.range(at: 1))) : ""
-                let list = m.range(at: 2).location != NSNotFound ? m.range(at: 2) : m.range(at: 3)
-                return (quote, Format.commentList(ns.substring(with: list)))
-            }
-        }
-        var was = parse(segs.map { $0.eq ?? $0.del }.joined()).flatMap(\.1)
-        return parse(Diff.result(segs)).map { q, cs in
+        var was = Format.threads(segs.map { $0.eq ?? $0.del }.joined()).flatMap(\.comments)
+        return Format.threads(Diff.result(segs)).map { q, cs in
             ReviewThread(quote: q, comments: cs.map { c in
                 if let i = was.firstIndex(of: c) { was.remove(at: i); return (c, false) }
                 return (c, true)

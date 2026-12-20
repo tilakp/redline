@@ -213,6 +213,34 @@ final class TestHook {
             let r = (editor.store.string as NSString).range(of: arg)
             if r.location == NSNotFound { log += "not found: \(arg)\n"; break }
             if cmd == "hover" { app.hoveredText(r.location) } else { app.clickedText(r.location) }
+        case "tab":  // tab comments / tab claude: the tab of the side bar
+            app.showSidebar(arg == "claude" ? .claude : .comments)
+        case "sideclick":  // sideclick [edge] <words>: a mouse click on the words in the side bar list, or (edge) on the free space
+            // of their card, to the left of them
+            let edge = arg.hasPrefix("edge "), words = edge ? String(arg.dropFirst(5)) : arg
+            func find(_ v: NSView) -> NSView? {
+                if v.isHidden { return nil }
+                if let t = v as? NSTextView, t.string == words { return t }
+                if let l = v as? NSTextField, l.stringValue == words { return l }
+                return v.subviews.lazy.compactMap(find).first
+            }
+            guard let v = find(app.sidebar.list) else { log += "not in the side bar: \(words)\n"; break }
+            var p = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+            if edge, let card = sequence(first: v, next: \.superview).first(where: { $0 is ItemView }) {
+                p.x = card.convert(NSPoint(x: 6, y: 0), to: nil).x
+            }
+            guard let hit = app.window.contentView?.hitTest(p) else { log += "\(arg): no view there\n"; break }
+            log += "\(arg): a click on \(String(describing: type(of: hit)))\n"
+            func event(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                   windowNumber: app.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            }
+            NSApp.postEvent(event(.leftMouseUp), atStart: false)  // a text box waits for the mouse-up in its own loop
+            hit.mouseDown(with: event(.leftMouseDown))  // as a key window gives it (the test window is never key: the app is not active)
+        case "place":  // place <words>: how far the words are from the middle of the page that shows
+            let r = (editor.store.string as NSString).range(of: arg)
+            guard r.location != NSNotFound, let rect = editor.rect(of: r) else { log += "not found: \(arg)\n"; break }
+            log += "\(arg): \(Int((rect.midY - editor.enclosingScrollView!.contentView.bounds.midY).rounded())) pt from the middle\n"
         case "state":  // the mode, the words of the top bars and of the banner
             let bars = [app.reviewBar.isHidden ? nil : app.reviewCount.stringValue, app.changeBar.isHidden ? nil : "tracked bar",
                         app.rewriteBar.isHidden ? nil : "rewrite: \(app.rewriteTitle.stringValue) \(app.rewriteFacts.stringValue)",

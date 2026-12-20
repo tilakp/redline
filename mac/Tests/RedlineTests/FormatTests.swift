@@ -179,4 +179,31 @@ func marks(_ s: NSAttributedString) -> String {
         #expect(Tracking.deletedRun(around: 2, in: s) == NSRange(location: 1, length: 3))
         #expect(Tracking.deletedRun(around: 4, in: s) == nil)  // the end edge
     }
+
+    @Test func aCommentThatIsOpenIsNotInTheLog() {
+        let claude = #"{"quote":"fourth season skyrocketed","thread":["@claude avoid weasel words","Claude: Changed it to 'rose'."],"by":"Claude","date":"2026-12-19"}"#
+        let other = #"{"quote":"in spring","thread":["Which month?"],"by":"you","date":"2026-12-18"}"#
+        let open = "The {==fourth season skyrocketed==}{>>@claude avoid weasel words<<} in views."
+        #expect(Format.withoutOpen([other, claude], body: open) == [other])
+        #expect(Format.withoutOpen([other, claude], body: "The fourth season rose in views.") == [other, claude])
+        // another comment on the same words is another thread
+        #expect(Format.withoutOpen([claude], body: "The {==fourth season skyrocketed==}{>>Too strong?<<} in views.") == [claude])
+        // a comment at a point
+        let pin = #"{"quote":"","thread":["Add a date?","Claude: Added it."],"by":"Claude","date":"2026-12-19"}"#
+        #expect(Format.withoutOpen([pin], body: "We meet.{>>Add a date?<<}{>>Claude: Which date?<<}") == [])
+    }
+
+    /// You reject the change that resolved a comment: the comment is open again, and the log has no line for it.
+    @Test func aRejectedResolutionLeavesNoLogLine() {
+        let base = "The {==fourth season skyrocketed==}{>>@claude avoid weasel words<<} in views.\n"
+        let line = #"{"quote":"fourth season skyrocketed","thread":["@claude avoid weasel words","Claude: Changed it to 'rose'."],"by":"Claude","date":"2026-12-19"}"#
+        let r = ReviewController(baseline: base, current: "The fourth season rose in views.\n\n<!-- resolved-comments\n\(line)\n-->\n")
+        #expect(r.summary == "Claude made 1 change · resolved 1 comment")
+        #expect(r.result(all: .accept).contains(line))
+        #expect(r.result(all: .reject) == base)
+        for i in r.changeIndexes { r.segs[i].d = .reject }
+        #expect(r.keptLog().isEmpty)
+        #expect(r.summary == "Claude made 1 change · 0 undecided")
+        #expect(r.threads().map(\.quote) == ["fourth season skyrocketed"])
+    }
 }
