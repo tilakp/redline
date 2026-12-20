@@ -3,16 +3,18 @@ import AppKit
 /// Review mode: another app (Claude, for example) changed the file. You see each change and accept or reject it.
 extension AppController {
     /// The text of the file decides: the text that you last saw (the baseline) opens for writing, another text for a review.
-    func show(_ text: String) {
+    func show(_ text: String, prepared: ReviewController? = nil) {
+        window.isDocumentEdited = false
         setPreview(false)
         stopReading()
         sendBar.isHidden = true
-        if text == baseline { enterWrite(text) } else { enterReview(text) }
+        session.revision += 1
+        if text == session.baseline { enterWrite(text) } else { enterReview(text, prepared: prepared) }
     }
 
     func setBaseline(_ text: String) {
-        baseline = text
-        if let url { Store.setBaseline(text, url) }
+        session.baseline = text
+        if let url, !Store.setBaseline(text, url) { reportStorageError("Cannot save the review baseline.") }
     }
 
     // MARK: write mode
@@ -20,6 +22,7 @@ extension AppController {
     func enterWrite(_ text: String, caret: Int? = nil) {
         let y = scroll.contentView.bounds.origin.y
         mode = .write
+        updateFileStatus()
         rewrite = nil
         rewriteBar.isHidden = true
         review = nil
@@ -30,7 +33,7 @@ extension AppController {
         log = doc.log
         editor.isEditable = true
         editor.load(doc.text)
-        savedText = Format.serialize(editor.store, log: log)  // the file can be in another form (line ends, blank lines)
+        session.savedText = Format.serialize(editor.store, log: log)  // the file can be in another form (line ends, blank lines)
         if let caret { editor.setSelectedRange(NSRange(location: min(caret, editor.store.length), length: 0)) }
         keepScroll(y)
         updateCounts()
@@ -46,16 +49,20 @@ extension AppController {
 
     // MARK: review mode
 
-    func enterReview(_ current: String) {
-        guard let base = baseline else { return }
+    func enterReview(_ current: String, prepared: ReviewController? = nil) {
+        guard let base = session.baseline else { return }
         let y = scroll.contentView.bounds.origin.y
         if mode == .write { keepReply() }
         let old = mode == .review ? review : nil  // the file changed again during the review
         mode = .review
+        updateFileStatus()
         rewrite = nil
         rewriteBar.isHidden = true
-        let r = ReviewController(baseline: base, current: current)
+        let r = prepared ?? ReviewController(baseline: base, current: current)
         if let old { r.keepDecisions(of: old) }
+        else if let url { r.resumeDecisions(url, base: base) }
+        r.author = session.editAuthor
+        session.editAuthor = nil
         review = r
         noteClaudeComments(old?.current ?? base, current)  // only what is new since the last text
         navIndex = nil
@@ -75,18 +82,31 @@ extension AppController {
     }
 
     func updateReviewBar() {
-        reviewCount.stringValue = review?.summary ?? ""
+        guard let r = review else { return }
+        reviewCount.stringValue = r.summary
+        finishButton.title = r.undecided == 0 ? "Done" : "Accept \(r.undecided) remaining"
+        finishButton.setAccessibilityLabel(finishButton.title)
+        if let url, let base = session.baseline {
+            do { try r.saveDecisions(url, base: base) }
+            catch { reportStorageError("Cannot save review decisions.") }
+        }
     }
 
     /// Accept all, Reject all or Done (nil: each change as you decided it; undecided changes are accepted).
     func finishReview(_ all: Diff.Decision?) {
         guard mode == .review, let r = review, let url else { return }
         let result = r.result(all: all)
-        if result != lastText {
-            do { try Self.write(result, to: url) } catch { return say("Cannot save: \(error.localizedDescription)", loud: true) }
-            lastText = result
-            lastDate = Self.date(url)
+        do {
+            try Store.replace(url, expecting: r.current, with: result)
+        } catch Store.FileChanged.onDisk {
+            checkDisk(force: true)
+            return say("The file changed again. Check the new changes before you finish.", loud: true)
+        } catch {
+            return say("Cannot finish review: \(error.localizedDescription)", loud: true)
         }
+        session.lastText = result
+        session.lastDate = Self.date(url)
+        Store.clearReview(url)
         setBaseline(result)
         let segs = r.segs, rejected = segs.indices.compactMap { i -> Chat.Edit? in
             guard segs[i].isChange, (all ?? segs[i].d) == .reject else { return nil }
@@ -95,8 +115,8 @@ extension AppController {
         noteDecision(rejected, accept: false, all: all == .reject && r.changeCount > 1)
         enterWrite(result, caret: Places.get(url.path, in: defaults))
         learnRules()
-        if let (quote, text) = pendingReply {
-            pendingReply = nil
+        if let (quote, text) = session.pendingReply {
+            session.pendingReply = nil
             editor.addNote(quote, text)
         }
     }
@@ -110,8 +130,8 @@ extension AppController {
         guard let f = window.firstResponder as? GrowingText, f.isDescendant(of: sidebar), let t = f.thread,
               let a = editor.anchors().first(where: { $0.thread === t }) else { return }
         let text = f.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        let line = (f.claude ? "Claude: " : "") + text
-        if !text.isEmpty, !t.comments.contains(line) { pendingReply = (editor.quote(a), line) }
+        let line = f.prefixForAuthor + text
+        if !text.isEmpty, !t.comments.contains(line) { session.pendingReply = (editor.quote(a), line) }
     }
 
     // MARK: one change
@@ -121,9 +141,12 @@ extension AppController {
         guard let r = review else { return }
         let new: Diff.Decision? = r.segs[i].d == d ? nil : d
         r.decide(i, new, in: editor.store, base: editor.base)
+        session.revision += 1
+        announce(r.segs[i].status)
         editor.paint()
         if navIndex == i, let range = r.range(of: i) { (editor.layoutManager as? PageLayoutManager)?.active = range }
         updateReviewBar()
+        updateCounts()
         renderComments()
     }
 
@@ -141,8 +164,14 @@ extension AppController {
             let below = all.firstIndex { (r.range(of: $0).flatMap { editor.rect(of: $0) }?.minY ?? 0) >= mid - 40 }
             k = forward ? (below ?? 0) : ((below ?? all.count) - 1 + all.count) % all.count
         }
-        navIndex = all[k]
-        guard let range = r.range(of: all[k]) else { return }
+        focusChange(all[k])
+    }
+
+    func focusChange(_ i: Int) {
+        guard let r = review, let range = r.range(of: i) else { return }
+        navIndex = i
+        let seg = r.segs[i]
+        announce("Change from \(seg.del) to \(seg.ins). \(seg.status)")
         (editor.layoutManager as? PageLayoutManager)?.active = range
         if let rect = editor.rect(of: range) { smooth.go(to: rect.midY - scroll.contentView.bounds.height / 2) }
         hidePopup()
@@ -247,7 +276,7 @@ extension AppController {
         if editor.store.attribute(.reviewHL, at: i, effectiveRange: &r) != nil {
             key = (editor.store.string as NSString).substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines)
         } else if let c = editor.store.attribute(.reviewPin, at: i, effectiveRange: nil) as? String {
-            key = c.replacingOccurrences(of: #"^claude:\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
+            key = c.replacingOccurrences(of: #"^(claude|codex|apple intelligence):\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
         guard let key, !key.isEmpty else { return }
@@ -280,10 +309,16 @@ extension AppController {
     // MARK: your version, when it cannot go to the file
 
     /// The file changed while you were typing, or a save failed: your text is kept, and the banner offers it.
-    func keepMine(_ text: String, _ message: String) {
-        guard let url else { return }
-        Store.setBackup(text, url)
-        banner.show(message)
+    func keepMine(_ text: String, _ message: String) -> Bool {
+        guard let url else { return false }
+        do {
+            try Store.setBackup(text, url)
+            banner.show(message)
+            return true
+        } catch {
+            say("Backup failed. Your text is still in the editor. Use Save As.", loud: true)
+            return false
+        }
     }
 
     /// When a file opens: unsaved text from before is offered, if it is not the text of the file.
@@ -298,11 +333,23 @@ extension AppController {
 
     @objc func restoreMine(_ sender: Any?) {
         guard let url, let (text, _) = Store.backup(url) else { return banner.hide() }
-        do { try Self.write(text, to: url) } catch { return say("Restore failed: \(error.localizedDescription)", loud: true) }
-        lastText = text
-        lastDate = Self.date(url)
+        guard !busy, mode != .rewrite else { return say("Finish the current task before restoring.") }
+        do {
+            if let current = session.lastText, current != text {
+                try Checkpoint(title: "Before restore", date: Date(), text: current).save(url)
+            }
+            if mode == .write {
+                let pending = Format.serialize(editor.store, log: log)
+                if pending != session.savedText { try Checkpoint(title: "Unsaved before restore", date: Date(), text: pending).save(url) }
+            }
+            try Store.replace(url, expecting: session.lastText, with: text)
+        } catch { return say("Restore failed: \(error.localizedDescription)", loud: true) }
+        session.lastText = text
+        session.lastDate = Self.date(url)
+        window.isDocumentEdited = false
         setBaseline(text)
         Store.removeBackup(url)
+        Store.clearReview(url)
         banner.hide()
         enterWrite(text, caret: editor.selectedRange().location)
     }
@@ -371,10 +418,13 @@ extension Store {
         return (text, AppController.date(f) ?? Date())
     }
 
-    static func setBackup(_ text: String, _ url: URL) {
+    static func setBackup(_ text: String, _ url: URL) throws {
         let f = file("backups", url, "md")
-        try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(text.utf8).write(to: f, options: .atomic)
+        try FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let (previous, date) = backup(url), previous != text {
+            try Checkpoint(title: "Earlier recovery", date: date, text: previous).save(url)
+        }
+        try Data(text.utf8).write(to: f, options: .atomic)
     }
 
     static func removeBackup(_ url: URL) { try? FileManager.default.removeItem(at: file("backups", url, "md")) }

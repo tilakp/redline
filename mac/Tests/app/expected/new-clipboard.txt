@@ -1,0 +1,4 @@
+empty: TODAY draft.md
+pasted: TODAY draft 2.md
+shown: "Draft\nA paragraph\n"
+saved: "Draft\nA paragraph\n"

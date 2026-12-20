@@ -27,6 +27,41 @@ extension AppController {
         p.open(in: window)
     }
 
+    /// Swap adjacent sections of equal rank, keeping nested headings and annotations with the text.
+    @objc func moveSection(_ sender: NSMenuItem) {
+        guard mode == .write, editor.isEditable, Tracking.changes(in: editor.store).isEmpty else {
+            return say("Finish the tracked edits before moving sections.")
+        }
+        let caret = editor.selectedRange().location
+        var headings: [(start: Int, level: Int)] = []
+        let source = editor.string as NSString
+        var start = 0, code = false
+        while start < source.length {
+            let line = source.lineRange(for: NSRange(location: start, length: 0))
+            let text = source.substring(with: line)
+            if text.trimmingCharacters(in: .whitespaces).hasPrefix("\u{0060}\u{0060}\u{0060}") { code.toggle() }
+            if !code, let m = Self.heading.firstMatch(in: text, range: NSRange(location: 0, length: line.length)) {
+                headings.append((start, m.range(at: 1).length))
+            }
+            start = NSMaxRange(line)
+        }
+        guard let current = headings.last(where: { $0.start <= caret }) else { return say("Put the caret in a section.") }
+        let siblings = headings.filter { $0.level <= current.level }
+        guard let i = siblings.firstIndex(where: { $0.start == current.start }),
+              siblings.indices.contains(i + sender.tag), siblings[i + sender.tag].level == current.level else {
+            return say("There is no adjacent section at this level.")
+        }
+        let j = min(i, i + sender.tag)
+        let a = siblings[j].start, b = siblings[j + 1].start
+        let end = j + 2 < siblings.count ? siblings[j + 2].start : source.length
+        let second = editor.store.attributedSubstring(from: NSRange(location: b, length: end - b))
+        let swapped = NSMutableAttributedString(attributedString: second)
+        if !second.string.hasSuffix("\n") { swapped.append(NSAttributedString(string: "\n", attributes: editor.base)) }
+        let firstStart = a + swapped.length
+        swapped.append(editor.store.attributedSubstring(from: NSRange(location: a, length: b - a)))
+        editor.replace(NSRange(location: a, length: end - a), with: swapped, caret: sender.tag < 0 ? a : firstStart)
+    }
+
     /// The caret goes to a place, and its line to a quarter of the window from the top (in Focus: to the middle).
     func goTo(_ i: Int) {
         editor.setSelectedRange(NSRange(location: min(max(i, 0), editor.store.length), length: 0))
@@ -38,50 +73,78 @@ extension AppController {
 
     // MARK: drafts
 
-    struct Draft {
-        let path: String
-        let date: Date
-        let text: String
+    var pinned: Set<String> { Set(defaults.stringArray(forKey: "pinnedDrafts") ?? []) }
+
+    @objc func pinDraft(_ sender: Any?) {
+        guard let path = url?.resolvingSymlinksInPath().path else { return }
+        var pins = pinned
+        if !pins.insert(path).inserted { pins.remove(path) }
+        defaults.set(Array(pins), forKey: "pinnedDrafts")
     }
 
-    /// All drafts, the last one first. The search looks in the names and in the text, and the info line shows where the word is.
+    @objc func groupDrafts(_ sender: Any?) {
+        defaults.set(!defaults.bool(forKey: "groupDrafts"), forKey: "groupDrafts")
+    }
+
+    /// Show filenames first. Read and clean the text in the background, newest drafts first.
     @objc func openDraft(_ sender: Any?) {
-        guard let dir = draftsFolder(ask: true) else { return }
-        let current = url?.resolvingSymlinksInPath().path
+        guard let dir = draftsFolder(ask: true)?.resolvingSymlinksInPath() else { return }
+        let current = url?.resolvingSymlinksInPath().path, pins = pinned, grouped = defaults.bool(forKey: "groupDrafts")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let files = Self.drafts(in: dir).filter { $0.path != current }.sorted { $0.date > $1.date }
-            DispatchQueue.main.async { self?.showDrafts(files) }
-        }
-    }
-
-    /// The text files in the folder and its folders (not hidden ones), at most 2,000, each smaller than 1 MB.
-    static func drafts(in dir: URL) -> [Draft] {
-        var out: [Draft] = []
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
-        let files = FileManager.default.enumerator(at: dir.resolvingSymlinksInPath(), includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
-        while let u = files?.nextObject() as? URL, out.count < 2000 {
-            guard ["md", "markdown", "txt"].contains(u.pathExtension.lowercased()), let v = try? u.resourceValues(forKeys: Set(keys)),
-                  (v.fileSize ?? 0) < 1_000_000, let text = try? String(contentsOf: u, encoding: .utf8) else { continue }
-            out.append(Draft(path: u.resolvingSymlinksInPath().path, date: v.contentModificationDate ?? .distantPast, text: text))
-        }
-        return out
-    }
-
-    private func showDrafts(_ files: [Draft]) {
-        let rows = files.map { f -> Picker.Row in
-            let body = Format.plain(Format.splitLog(f.text).body).trimmingCharacters(in: .whitespacesAndNewlines) as NSString
-            let about = "\(Self.when(f.date)) · \((f.path as NSString).lastPathComponent)"
-            let first = body.hasPrefix("#") ? (body as String).components(separatedBy: "\n")[0] : body.substring(to: min(400, body.length))
-            let title = Ask.short(Self.spoken(first), 70)
-            return Picker.Row(title: title.isEmpty ? "Empty draft" : title, info: about, text: (f.path as NSString).lastPathComponent + " " + (body as String),
-                              show: { word in Self.snippet(body, word) ?? about }) { [weak self] in
-                self?.openDraftFile(f.path, find: self?.picker?.searchWord ?? "")
+            let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
+            let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
+            var entries: [(url: URL, date: Date, folder: String, pinned: Bool)] = []
+            var skipped = 0
+            while let u = files?.nextObject() as? URL {
+                guard ["md", "txt", "markdown"].contains(u.pathExtension.lowercased()), u.resolvingSymlinksInPath().path != current else { continue }
+                guard let v = try? u.resourceValues(forKeys: keys), v.isRegularFile == true, (v.fileSize ?? 0) < 1_000_000 else {
+                    skipped += 1
+                    continue
+                }
+                let folder = String(u.deletingLastPathComponent().path.dropFirst(dir.path.count))
+                entries.append((u, v.contentModificationDate ?? .distantPast, folder, pins.contains(u.path)))
+            }
+            entries.sort {
+                if $0.pinned != $1.pinned { return $0.pinned }
+                if grouped && $0.folder != $1.folder { return $0.folder < $1.folder }
+                return $0.date > $1.date
+            }
+            skipped += max(0, entries.count - 2000)
+            let drafts = Array(entries.prefix(2000))
+            let note = drafts.isEmpty ? "There are no other readable drafts." : skipped > 0 ? "Skipped \(skipped) files due to size or list limits." : ""
+            DispatchQueue.main.async {
+                guard let self, self.window.attachedSheet == nil else { return }
+                let rows = drafts.map { f in
+                    let file = f.url.lastPathComponent
+                    let folder = grouped && !f.folder.isEmpty ? f.folder + "/" : ""
+                    let about = "\(Self.when(f.date)) · \(folder)\(file)"
+                    return Picker.Row(title: file, info: about, text: f.folder + "/" + file) { [weak self] in
+                        self?.openDraftFile(f.url.path, find: self?.picker?.searchWord ?? "")
+                    }
+                }
+                let p = Picker(title: "Open a draft", note: note, rows: rows, search: "Search in all drafts")
+                self.picker = p
+                p.open(in: self.window)
+                DispatchQueue.global(qos: .userInitiated).async { [weak p] in
+                    var results = rows
+                    for (i, f) in drafts.enumerated() {
+                        guard p != nil else { return }
+                        if let raw = try? String(contentsOf: f.url, encoding: .utf8) {
+                            let body = Format.plain(Format.splitLog(raw).body).trimmingCharacters(in: .whitespacesAndNewlines) as NSString
+                            let first = body.hasPrefix("#") ? (body as String).prefix { $0 != "\n" } : (body as String).prefix(400)
+                            let title = Ask.short(Self.spoken(String(first)), 70)
+                            results[i].title = (f.pinned ? "★ " : "") + (title.isEmpty ? "Empty draft" : title)
+                            results[i].text += " " + (body as String)
+                            let info = rows[i].info
+                            results[i].show = { Self.snippet(body, $0) ?? info }
+                        } else { results[i].info += " · Cannot read file" }
+                        if i == 19 || i == drafts.count - 1 {
+                            DispatchQueue.main.async { [results] in if p?.panel.isVisible == true { p?.updateRows(results) } }
+                        }
+                    }
+                }
             }
         }
-        let p = Picker(title: "Open a draft", note: files.isEmpty ? "There are no other drafts in your drafts folder." : "", rows: rows,
-                       search: "Search in all drafts")
-        picker = p
-        p.open(in: window)
     }
 
     /// The words around the first place of a word in a text, as in the web editor.

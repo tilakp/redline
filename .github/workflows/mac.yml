@@ -1,0 +1,25 @@
+name: Mac checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh mac/test.sh
+      - run: bash mac/build_app.sh
+      - run: mac/Redline.app/Contents/MacOS/Redline --roundtrip examples/*.md mac/Tests/app/files/*.md
+      - run: python3 mac/Tests/benchmark.py
+      - name: Run isolated app scenarios
+        run: |
+          export GIT_AUTHOR_NAME=Redline GIT_AUTHOR_EMAIL=redline@example.invalid
+          export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
+          bash mac/Tests/app/run.sh --no-build 2>&1 | tee app-tests.log
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: app-test-log
+          path: app-tests.log

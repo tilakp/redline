@@ -1,0 +1,5 @@
+goal: write | count: 10 words · +0 this session · goal 300
+review: Monday → Tuesday (Undecided · Text · # Plan)
+copied: "# Plan\n\nWe meet Tuesday. Prices are high.\n\nNext Friday." | html: "<h1>Plan</h1>\n<p>We meet Tuesday. Prices are high.</p>\n<p>Next Friday.</p>"
+result: "# Plan\n\nWe meet Tuesday. Prices are high.\n\nNext Friday.\n"
+HTML keeps Friday

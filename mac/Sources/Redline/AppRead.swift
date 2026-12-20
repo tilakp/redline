@@ -78,7 +78,25 @@ extension AppController {
         if defaults.bool(forKey: "count") {
             t += " · " + (s < 60 ? "\(s) seconds" : "\(min) minute" + (min == 1 ? "" : "s")) + " to read · \(q) question" + (q == 1 ? "" : "s")
         }
+        let goal = defaults.integer(forKey: "wordGoal")
+        if goal > 0 {
+            let delta = total.n - (session.startWords ?? total.n)
+            t += " · \(delta >= 0 ? "+" : "")\(delta) this session · goal \(goal)"
+        }
         if words.stringValue != t { words.stringValue = t }
+    }
+
+    @objc func writingGoal(_ sender: Any?) {
+        let d = Dialog(title: "Writing goal", note: "Set a target word count. Enter 0 to hide the goal and session count.")
+        let field = NSTextField(string: String(defaults.integer(forKey: "wordGoal")))
+        d.add(field)
+        d.buttons(main: "Save") { [weak self] in
+            guard let n = Int(field.stringValue), n >= 0 else { self?.say("Enter a whole number."); return }
+            self?.defaults.set(n, forKey: "wordGoal")
+            self?.showWords()
+        }
+        dialog = d
+        d.open(in: window)
     }
 
     @objc func toggleCount(_ sender: Any?) {

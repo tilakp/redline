@@ -46,7 +46,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// Copy for Email, New from Clipboard and Paste Edits use it. A test run has a clipboard of its own.
     lazy var board = testing ? NSPasteboard(name: .init("io.github.tilakp.redline.test")) : .general
     // the file was moved or deleted
-    var missing = false
     var missingBanner: Banner!
     lazy var learn = Learn.load()
     var learning = false
@@ -83,14 +82,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     lazy var selectionButton = FloatButton("✱ Comment", target: self, action: #selector(addComment(_:)))
 
     // the review
-    var baseline: String?           // the text that you last saw: another text in the file is a change to review
     var reviewBar: NSStackView!
+    var finishButton: NSButton!
     let reviewCount = AppController.label(bold: true)
     var navIndex: Int?              // the change that ⌥⌘↓ went to
     let popup = ChangePopup()
     var popupFor: PopupTarget?
     var popupHide: Timer?
-    var pendingReply: (String, String)?
     var reviewItems: [(ReviewThread, ItemView)] = []
     var banner: Banner!
     private let name = AppController.label()
@@ -103,11 +101,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private let empty = AppController.label()
 
     // the open file
-    private(set) var url: URL?
+    var session = DocumentSession()
+    var url: URL? { session.url }
     var log: [String] = []
-    var lastText: String?   // the file text, as this app last read or wrote it
-    var savedText: String?  // the same text in this app's own form (serialize): what you typed is what differs from it
-    var lastDate: Date?
     private var saveTimer: Timer?
     private var watchTimer: Timer?
     private var statusTimer: Timer?
@@ -160,13 +156,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        canLeaveDraft() ? .terminateNow : .terminateCancel
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { canLeaveDraft() }
+
     func applicationWillTerminate(_ note: Notification) {
-        save()
         rememberPlace()
         saveCheckingSettings()
     }
 
-    func windowWillClose(_ note: Notification) { save(); rememberPlace() }
+    func windowWillClose(_ note: Notification) { rememberPlace() }
 
     /// While a writing style shows, the text is not yours to change: undo waits until you keep the new or the old text.
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { mode == .rewrite ? noUndo : undo }
@@ -264,9 +265,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
         // the top bar of a review
         let done = button("Done", #selector(reviewDone(_:)), "Keep your decisions; undecided changes stay")
+        finishButton = done
         done.contentTintColor = Look.accent
         done.font = .systemFont(ofSize: 13, weight: .semibold)
-        reviewBar = NSStackView(views: [reviewCount, button("Accept all", #selector(reviewAcceptAll(_:)), "Keep all of Claude's changes"),
+        reviewBar = NSStackView(views: [reviewCount, button("Accept all", #selector(reviewAcceptAll(_:)), "Keep all proposed changes"),
                                         button("Reject all", #selector(reviewRejectAll(_:)), "Keep your text as it was"), done])
         reviewBar.spacing = 8
         reviewBar.translatesAutoresizingMaskIntoConstraints = false
@@ -290,7 +292,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         rewriteBar.isHidden = true
         content.addSubview(rewriteBar)
 
-        banner = Banner(buttons: [button("Restore mine", #selector(restoreMine(_:)), "Put your version in the file"),
+        banner = Banner(buttons: [button("Compare", #selector(compareBackup(_:)), "Compare the saved draft with your recovery copy"),
+                                  button("Restore mine", #selector(restoreMine(_:)), "Put your version in the file"),
                                   button("Copy mine", #selector(copyMine(_:)), "Copy your version"),
                                   button("Discard", #selector(discardMine(_:)), "Forget your version")])
         banner.translatesAutoresizingMaskIntoConstraints = false
@@ -374,6 +377,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         b.font = .systemFont(ofSize: 13)
         b.contentTintColor = Look.dim
         b.toolTip = tip
+        b.setAccessibilityLabel(title == "✎" ? tip : title)
         return b
     }
 
@@ -512,13 +516,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         countTimer?.invalidate()  // the counts come when you stop for a moment: they are slow in a long text
         countTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in self?.updateCounts() }
         guard url != nil else { return }
+        session.revision += 1
+        window.isDocumentEdited = true
+        updateFileStatus()
         saveTimer?.invalidate()
         saveTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { [weak self] _ in self?.save() }
     }
 
     func updateCounts() {
-        let text = mode == .review ? Format.plain(Format.splitLog(lastText ?? "").body) : Format.finalText(editor.store)
+        let text = cleanText()
         total = Self.measure(text)
+        if session.startWords == nil { session.startWords = total.n }
         showWords()
         refreshComments()
         let changes = mode == .review ? 0 : Tracking.changes(in: editor.store).count
@@ -527,42 +535,68 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         changeCount.stringValue = changes == 1 ? "1 tracked change" : "\(changes) tracked changes"
     }
 
-    func save() {
-        saveTimer?.invalidate()
-        guard let url, mode == .write, editor.isEditable, !missing else { return }
-        let text = Format.serialize(editor.store, log: log)
-        guard text != savedText else { return }
-        // never write over a change that another app (Claude, for example) made since this app read the file
-        if let disk = try? String(contentsOf: url, encoding: .utf8), disk != lastText {
-            lastText = disk
-            lastDate = Self.date(url)
-            show(disk)
-            keepMine(text, "The file changed while you were typing. Your version is kept.")
-            return
-        }
-        do {
-            try Self.write(text, to: url)
-            lastText = text
-            savedText = text
-            lastDate = Self.date(url)
-            setBaseline(text)
-            say("Saved")
-        } catch {
-            keepMine(text, "Save failed: \(error.localizedDescription.replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression)). Your text is kept as a backup.")
-            say("Cannot save", loud: true)
+    func reportStorageError(_ message: String) {
+        session.storageError = message
+        updateFileStatus()
+        say(message, loud: true)
+    }
+
+    func updateFileStatus() {
+        guard let url else { return }
+        let state = session.missing ? "Missing" : mode == .review ? "Review" : window.isDocumentEdited ? "Unsaved" : "Saved"
+        name.stringValue = url.deletingPathExtension().lastPathComponent + " · " + state + (session.storageError == nil ? "" : " ⚠")
+        name.toolTip = session.storageError ?? url.path
+    }
+
+    enum SaveResult { case ready, conflict, missing, failed }
+
+    private func canLeaveDraft() -> Bool {
+        guard mode == .write else { return true }
+        if save() == .ready { return true }
+        guard mode == .write, !testing else { return false }
+        let alert = NSAlert()
+        alert.messageText = "This draft has unsaved changes."
+        alert.informativeText = "Save a copy before leaving this draft."
+        alert.addButton(withTitle: "Save as…")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Discard changes")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: saveAs(nil); return !window.isDocumentEdited
+        case .alertThirdButtonReturn: session.savedText = Format.serialize(editor.store, log: log); return true
+        default: return false
         }
     }
 
-    /// The new text takes the place of the old file in one step, and the Finder tags, the creation date and the permissions stay.
-    static func write(_ text: String, to file: URL) throws {
-        let data = Data(text.utf8), files = FileManager.default
+    @discardableResult
+    func save() -> SaveResult {
+        saveTimer?.invalidate()
+        guard let url, mode == .write else { return .ready }
+        let text = Format.serialize(editor.store, log: log)
+        guard text != session.savedText else { window.isDocumentEdited = false; updateFileStatus(); return .ready }
         do {
-            let dir = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: file, create: true)
-            defer { try? files.removeItem(at: dir) }
-            let new = dir.appendingPathComponent(file.lastPathComponent)
-            try data.write(to: new)
-            _ = try files.replaceItemAt(file.resolvingSymlinksInPath(), withItemAt: new)  // a link stays a link
-        } catch { try data.write(to: file, options: .atomic) }  // a new file, or a disk that cannot do this
+            try Store.replace(url, expecting: session.lastText, with: text)
+            session.lastText = text
+            session.savedText = text
+            session.lastDate = Self.date(url)
+            setMissing(false)
+            window.isDocumentEdited = false
+            updateFileStatus()
+            setBaseline(text)
+            say("Saved")
+            return .ready
+        } catch Store.FileChanged.onDisk {
+            checkDisk(force: true)
+            return .conflict
+        } catch {
+            if !FileManager.default.fileExists(atPath: url.path) {
+                setMissing(true)
+                return .missing
+            }
+            if keepMine(text, "Save failed. Your text is kept as a backup.") {
+                say("Cannot save: \(error.localizedDescription)", loud: true)
+            }
+            return .failed
+        }
     }
 
     static func date(_ url: URL) -> Date? {
@@ -575,12 +609,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             pendingOpen = u
             return say("The other file opens after this work. ⌘. stops it.")
         }
-        save()
+        guard canLeaveDraft() else { return }
+        if u == url { return }
         rememberPlace()
         guard let text = try? String(contentsOf: u, encoding: .utf8) else { say("Cannot open \(u.lastPathComponent): it is not UTF-8 text", loud: true); return }
-        url = u
-        lastText = text
-        lastDate = Self.date(u)
+        session = DocumentSession(url: u)
+        missingBanner.hide()
+        session.lastText = text
+        session.lastDate = Self.date(u)
         empty.isHidden = true
         banner.hide()
         setMissing(false)
@@ -600,8 +636,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         checkBackup(text)
         window.title = u.lastPathComponent
         window.representedURL = u
-        name.stringValue = u.deletingPathExtension().lastPathComponent
-        name.toolTip = u.path
+        updateFileStatus()
         defaults.set(u.path, forKey: "lastFile")
         if !testing { NSDocumentController.shared.noteNewRecentDocumentURL(u) }
         window.makeFirstResponder(editor)
@@ -619,17 +654,44 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func checkDisk(force: Bool = false) {
         guard let url, !asking || force, mode != .rewrite else { return }  // while Claude works, its edits wait for the end
         guard let d = Self.date(url) else { return setMissing(true) }
-        let back = missing  // the file is back: what you typed while it was not there goes to it
+        let back = session.missing
+        guard d != session.lastDate || force || back else { return }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            return say("Cannot read the draft. Your text is still in the editor.", loud: true)
+        }
         setMissing(false)
-        guard d != lastDate || force else { return back ? save() : () }
-        lastDate = d
-        guard let text = try? String(contentsOf: url, encoding: .utf8), text != lastText else { return back ? save() : () }
-        let mine = mode == .write ? Format.serialize(editor.store, log: log) : nil
-        let conflict = mine != nil && mine != savedText
+        if text == session.lastText {
+            session.lastDate = d
+            if back { save() }
+            return
+        }
+        if !force, let base = session.baseline, text != base, max(base.utf8.count, text.utf8.count) > 64_000 {
+            let active = session
+            guard !active.comparing else { return }
+            active.comparing = true
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let prepared = ReviewController(baseline: base, current: text)
+                DispatchQueue.main.async {
+                    active.comparing = false
+                    guard let self, self.session === active, self.mode != .rewrite, !self.busy,
+                          active.baseline == base, active.lastText != text, Self.date(url) == d else { return }
+                    self.receiveChange(text, date: d, prepared: prepared)
+                }
+            }
+            return
+        }
+        receiveChange(text, date: d)
+    }
+
+    private func receiveChange(_ text: String, date: Date, prepared: ReviewController? = nil) {
+        if mode == .write {
+            let mine = Format.serialize(editor.store, log: log)
+            if mine != session.savedText && !keepMine(mine, "The file changed while you were typing. Your version is kept.") { return }
+        }
         saveTimer?.invalidate()
-        lastText = text
-        show(text)
-        if conflict, let mine { keepMine(mine, "The file changed while you were typing. Your version is kept.") }
+        session.lastDate = date
+        session.lastText = text
+        show(text, prepared: prepared)
     }
 
     @objc func openDocument(_ sender: Any?) {
@@ -704,7 +766,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         case #selector(readAloud(_:)): return reader != nil || mode == .write && url != nil
         case #selector(proofread(_:)), #selector(tighten(_:)), #selector(writingStyles(_:)), #selector(readerCheck(_:)):
             return url != nil && mode == .write && !busy
-        case #selector(openAsk(_:)): return url != nil
+        case #selector(pinDraft(_:)):
+            item.state = pinned.contains(url?.resolvingSymlinksInPath().path ?? "") ? .on : .off
+            return url != nil
+        case #selector(groupDrafts(_:)): item.state = defaults.bool(forKey: "groupDrafts") ? .on : .off
+        case #selector(openSettings(_:)): return !busy
+        case #selector(openAsk(_:)): item.title = "Ask \(assistantName)"; return url != nil
         case #selector(chooseFont(_:)): item.state = item.representedObject as? String == defaults.string(forKey: "font") ? .on : .off
         case #selector(chooseTheme(_:)): item.state = item.representedObject as? String == defaults.string(forKey: "theme") ? .on : .off
         case #selector(acceptChange(_:)), #selector(rejectChange(_:)):  // a review has no tracked changes: it has its own
@@ -713,7 +780,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             return mode == .review ? (review?.changeCount ?? 0) > 0 : mode == .write && !navItems().isEmpty
         case #selector(acceptAll(_:)), #selector(rejectAll(_:)):
             return mode == .review ? (review?.changeCount ?? 0) > 0 : mode == .write && !Tracking.changes(in: editor.store).isEmpty
-        case #selector(goToHeading(_:)): return mode == .write && url != nil
+        case #selector(nextUndecided(_:)), #selector(reviewList(_:)), #selector(acceptParagraph(_:)): return mode == .review
+        case #selector(saveAs(_:)), #selector(saveCheckpoint(_:)): return url != nil && mode == .write && !busy
+        case #selector(finalPreview(_:)), #selector(browseHistory(_:)): return url != nil && !busy
+        case #selector(moveSection(_:)): return mode == .write && url != nil && editor.isEditable
+        case #selector(writingGoal(_:)), #selector(goToHeading(_:)): return mode == .write && url != nil
         case #selector(copyForEmail(_:)), #selector(exportHTML(_:)), #selector(printPage(_:)), #selector(pastVersions(_:)), #selector(compareVersions(_:)),
              #selector(renameOrMove(_:)):
             return url != nil
@@ -766,9 +837,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             item("New Draft", #selector(newDraft(_:)), "n"),
             item("New from Clipboard", #selector(newFromClipboard(_:)), "n", [.command, .shift]),
             item("Open Draft…", #selector(openDraft(_:)), "o", [.command, .shift]),
+            item("Pin Draft", #selector(pinDraft(_:))),
+            item("Group Drafts by Folder", #selector(groupDrafts(_:))),
             item("Open File…", #selector(openDocument(_:)), "o"),
             recent,
             .separator(),
+            item("Save As…", #selector(saveAs(_:)), "s", [.command, .shift]),
+            item("Save Checkpoint…", #selector(saveCheckpoint(_:))),
+            item("Checkpoints and Recovery…", #selector(browseHistory(_:))),
+            item("Final Preview…", #selector(finalPreview(_:))),
             item("Rename or Move…", #selector(renameOrMove(_:))),
             item("Past Versions…", #selector(pastVersions(_:))),
             item("Compare with Another Version…", #selector(compareVersions(_:))),
@@ -841,6 +918,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             .separator(),
             item("Track Changes", #selector(toggleTracking(_:)), "e", [.command, .shift]),
             .separator(),
+            item("Review List…", #selector(reviewList(_:))),
+            item("Next Undecided", #selector(nextUndecided(_:)), "u", [.command, .option]),
+            item("Accept Paragraph", #selector(acceptParagraph(_:))),
             item("Next Change or Comment", #selector(nextChange(_:)), arrow(NSDownArrowFunctionKey), [.command, .option]),
             item("Previous Change or Comment", #selector(previousChange(_:)), arrow(NSUpArrowFunctionKey), [.command, .option]),
             item("Accept and Move to Next", #selector(acceptChange(_:)), "a", [.command, .option]),
@@ -851,6 +931,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         ])
         _ = menu("View", [
             item("Show or Hide Comments", #selector(toggleComments(_:)), "c", [.command, .option]),
+            item("Writing Goal…", #selector(writingGoal(_:))),
+            item("Move Section Up", #selector(moveSection(_:)), tag: -1),
+            item("Move Section Down", #selector(moveSection(_:)), tag: 1),
             item("Go to Heading…", #selector(goToHeading(_:)), "j"),
             .separator(),
             item("Focus: Off, Sentence, Paragraph", #selector(nextFocus(_:)), "d"),

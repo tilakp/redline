@@ -1,0 +1,2 @@
+copy: "Original words.\n"
+source: "New. Original words.\n"

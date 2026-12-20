@@ -7,6 +7,15 @@ import Testing
         Diff.segments(a, b).filter(\.isChange).map { "\($0.del)->\($0.ins)" }
     }
 
+    @Test func largeReviewKeepsParagraphs() {
+        let old = (0..<1600).map { "Paragraph \($0) opens Monday with a short update." }.joined(separator: "\n\n")
+        let new = old.replacingOccurrences(of: "Monday", with: "Friday")
+        let edits = Diff.segments(old, new)
+        #expect(edits.filter(\.isChange).count == 1600)
+        #expect(Diff.result(edits, all: .accept) == new)
+        #expect(Diff.result(edits, all: .reject) == old)
+    }
+
     @Test func wordsChange() {
         #expect(changes("We ship in spring.", "We ship in April.") == ["spring->April"])
         #expect(changes("one two three", "one three") == ["two ->"])

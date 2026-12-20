@@ -22,6 +22,22 @@ func marks(_ s: NSAttributedString) -> String {
 }
 
 @Suite struct FormatTests {
+    @Test func markupRoundTripsWithUnicode() {
+        let values = ["👩🏽‍💻", "e\u{301}", "明天", "\u{E000} \u{E001}", "مرحبا"]
+        var seed: UInt64 = 42
+        for _ in 0..<100 {
+            var text = ""
+            for _ in 0..<10 {
+                seed = seed &* 6364136223846793005 &+ 1
+                let value = values[Int(seed % 5)]
+                text += [value, "{==\(value)==}{>>Codex: Check.<<}", "{++\(value)++}", "{--\(value)--}"][Int(seed >> 62)] + " "
+            }
+            text += "End.\n"
+            let doc = Format.parse(text)
+            #expect(Format.serialize(doc.text, log: doc.log) == text)
+        }
+    }
+
     @Test func plainText() {
         let d = Format.parse("Hello, world.\n")
         #expect(marks(d.text) == "Hello, world.\n")
@@ -238,16 +254,26 @@ func marks(_ s: NSAttributedString) -> String {
         #expect(again.result() == "The plan is good. We meet on Monday.\nP.S. More.\n")
     }
 
+    @Test func rejectionStaysAtTheSameBaselinePosition() {
+        let base = "North opens Monday. South opens Monday. End.\n"
+        let edited = base.replacingOccurrences(of: "Monday", with: "Friday")
+        let first = ReviewController(baseline: base, current: edited)
+        first.segs[first.segs.lastIndex { $0.ins == "Friday" }!].d = .reject
+        let again = ReviewController(baseline: base, current: "Start. " + edited)
+        again.keepDecisions(of: first)
+        #expect(again.result() == "Start. North opens Friday. South opens Monday. End.\n")
+    }
+
     @Test func aRejectedResolutionLeavesNoLogLine() {
         let base = "The {==fourth season skyrocketed==}{>>@claude avoid weasel words<<} in views.\n"
         let line = #"{"quote":"fourth season skyrocketed","thread":["@claude avoid weasel words","Claude: Changed it to 'rose'."],"by":"Claude","date":"2026-12-19"}"#
         let r = ReviewController(baseline: base, current: "The fourth season rose in views.\n\n<!-- resolved-comments\n\(line)\n-->\n")
-        #expect(r.summary == "Claude made 1 change · resolved 1 comment")
+        #expect(r.summary == "External edits · 1 change · resolved 1 comment")
         #expect(r.result(all: .accept).contains(line))
         #expect(r.result(all: .reject) == base)
         for i in r.changeIndexes { r.segs[i].d = .reject }
         #expect(r.keptLog().isEmpty)
-        #expect(r.summary == "Claude made 1 change · 0 undecided")
+        #expect(r.summary == "External edits · 1 change · 0 undecided")
         #expect(r.threads().map(\.quote) == ["fourth season skyrocketed"])
     }
 }

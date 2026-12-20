@@ -1,0 +1,5 @@
+edited: "We meet Tuesday.\n"
+review: review | Codex made 1 change | read-only | count: 3 words
+original: "We meet Monday.\n"
+exec --sandbox read-only --skip-git-repo-check --ephemeral -
+We meet Monday.

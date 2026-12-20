@@ -98,7 +98,7 @@ final class Picker: Dialog, NSTableViewDataSource, NSTableViewDelegate, NSSearch
     }
     private let table = PickTable()
     private let find = NSSearchField()
-    private let rows: [Row]
+    private var rows: [Row]
     private(set) var shown: [Row]
     private var word = ""
     /// The first word of the search (an action can use it after the picker closed).
@@ -178,6 +178,11 @@ final class Picker: Dialog, NSTableViewDataSource, NSTableViewDelegate, NSSearch
     }
 
     // the search: a row shows if it has all of the words. ↑ and ↓ move in the list, Return picks
+    func updateRows(_ new: [Row]) {
+        rows = new
+        controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+    }
+
     func controlTextDidChange(_ note: Notification) {
         let words = find.stringValue.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         word = words.first ?? ""

@@ -4,6 +4,15 @@ import Testing
 
 /// The helpers of the AI suggestions give the same results as the web editor (the values come from its functions in Node).
 @Suite struct AITests {
+    @Test func modelReplacementsRequireAnExactUniqueMatch() {
+        let edits = [["old": "Monday", "new": "Tuesday"]]
+        #expect(AI.checkedEdits("Meet Monday", edits) == "Meet Tuesday")
+        #expect(AI.checkedEdits("Monday or Monday", edits) == nil)
+        #expect(AI.checkedEdits("Meet Friday", edits) == nil)
+        #expect(AI.checkedEdits("Monday", edits + edits) == nil)
+        #expect(AI.checkedEdits("Text", [["old": "Text"]]) == nil)
+    }
+
     @Test func claudesEditsGoOnTheText() {
         #expect(AI.applyEdits("We will meet at teh office on monday.", [["old": "teh", "new": "the"], ["old": "monday", "new": "Monday"]])
                 == "We will meet at the office on Monday.")

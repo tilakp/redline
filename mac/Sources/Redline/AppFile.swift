@@ -5,21 +5,33 @@ import AppKit
 extension AppController {
     // MARK: new drafts
 
-    /// Makes a file in the drafts folder ("2026-12-19 name.md") and opens it. An empty file with that name is used again.
+    /// Makes a file in the drafts folder ("2026-12-19 name.md") and opens it.
     @discardableResult
     func openNew(_ name: String, _ text: String) -> Bool {
-        guard let dir = draftsFolder(ask: true) else { return false }
+        guard save() == .ready, let dir = draftsFolder(ask: true) else { return false }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
         let base = "\(f.string(from: Date())) \(name)"
         var u = dir.appendingPathComponent(base + ".md"), i = 2
-        while let t = try? String(contentsOf: u, encoding: .utf8), !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            u = dir.appendingPathComponent("\(base) \(i).md")
-            i += 1
+        while true {
+            do {
+                if u == url || Store.hasRecovery(u) {
+                    u = dir.appendingPathComponent("\(base) \(i).md")
+                    i += 1
+                    continue
+                }
+                try Data(text.utf8).write(to: u, options: .withoutOverwriting)
+                break
+            } catch CocoaError.fileWriteFileExists {
+                u = dir.appendingPathComponent("\(base) \(i).md")
+                i += 1
+            } catch {
+                say("Cannot make the file: \(error.localizedDescription)", loud: true)
+                return false
+            }
         }
-        do { try Self.write(text, to: u) } catch { say("Cannot make the file: \(error.localizedDescription)", loud: true); return false }
-        if u != url { Store.forget(u) }  // the chat and the review state of an old file with this name
+        Store.forget(u)
         open(u)
         return url == u
     }
@@ -52,14 +64,23 @@ extension AppController {
 
     func move(to: URL) {
         guard let from = url else { return }
-        save()
+        guard save() == .ready else { return }
         let sel = editor.selectedRange(), y = scroll.contentView.bounds.origin.y
         do {
-            if FileManager.default.fileExists(atPath: to.path) { try FileManager.default.trashItem(at: to, resultingItemURL: nil) }  // the panel asked
-            try FileManager.default.moveItem(at: from, to: to)
+            if FileManager.default.fileExists(atPath: to.path) {
+                _ = try FileManager.default.replaceItemAt(to, withItemAt: from)
+            } else {
+                try FileManager.default.moveItem(at: from, to: to)
+            }
         } catch { return say("Move failed: \(error.localizedDescription)", loud: true) }
-        Store.move(from, to)
-        open(to)
+        if pinned.contains(from.path) {
+            defaults.set(Array(pinned.subtracting([from.path]).union([to.path])), forKey: "pinnedDrafts")
+        }
+        do { try Store.transfer(from, to, move: true); open(to) }
+        catch {
+            open(to)
+            say("Moved the file. Its history remains at the original path.", loud: true)
+        }
         editor.setSelectedRange(NSRange(location: min(sel.location, editor.store.length), length: 0))
         smooth.go(to: y, animated: false)
     }
@@ -69,17 +90,18 @@ extension AppController {
     @objc func pastVersions(_ sender: Any?) {
         guard let url else { return }
         guard mode == .write else { return say("Finish the review first.") }
+        let active = session
         let args = ["-c", "core.quotepath=off", "log", "--follow", "--name-only", "--format=%x01%h%x09%ad%x09%s", "--date=format:%Y-%m-%d %H:%M",
                     "-n", "200", "--", url.lastPathComponent]
         Run.process(["/usr/bin/git"] + args, in: url.deletingLastPathComponent()) { [weak self] r in
-            guard let self else { return }
+            guard let self, self.session === active else { return }
             guard case .success(let log) = r else { return self.say("No past versions: this folder is not a git repo.") }
             // each version: hash, date, message, and the name of the file at that time
             let rows = log.components(separatedBy: "\u{1}").dropFirst().compactMap { l -> Picker.Row? in
                 let head = l.components(separatedBy: "\n")[0].components(separatedBy: "\t")
                 guard head.count >= 3, let name = l.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n").last else { return nil }
                 let version = "\(head[0]):\(name)"
-                return Picker.Row(title: head[2...].joined(separator: "\t"), info: head[1]) { [weak self] in self?.compare(withVersion: version) }
+                return Picker.Row(title: head[2...].joined(separator: "\t"), info: head[1]) { [weak self] in if self?.session === active { self?.compare(withVersion: version) } }
             }
             if rows.isEmpty { return self.say("No past versions of this file yet.") }
             let p = Picker(title: "Past versions", note: "Pick a version to see how it differs from today's text, as tracked changes. "
@@ -92,11 +114,14 @@ extension AppController {
     func compare(withVersion version: String) {
         guard let url, mode == .write else { return }
         guard Tracking.changes(in: editor.store).isEmpty else { return say("Accept or reject the tracked changes first.") }
+        let active = session, revision = session.revision
         Run.process(["/usr/bin/git", "show", version], in: url.deletingLastPathComponent()) { [weak self] r in
             guard let self else { return }
+            guard self.session === active, active.revision == revision, self.mode == .write, !self.busy else {
+                return self.say("The draft changed. Select a version again.")
+            }
             guard case .success(let old) = r else { return self.say("Cannot read that version.", loud: true) }
             self.applyCompare(Format.splitLog(old).body)
-            if !Tracking.changes(in: self.editor.store).isEmpty { self.say("Accept all to restore that version. Reject all to keep today's text.") }
         }
     }
 
@@ -131,10 +156,18 @@ extension AppController {
         let mine = Format.serialize(editor.store, log: [])
         var other = other.replacing(#"\r\n?"#, with: "\n")
         if mine.hasSuffix("\n") && !other.hasSuffix("\n") { other += "\n" }
-        let result = Diff.compareMarkup(mine, other)
-        if result == mine { return say("No differences.") }
-        editor.replace(NSRange(location: 0, length: editor.store.length), markup: result, caret: 0)
-        say("Differences shown as tracked changes. Reject all to undo.")
+        guard mode == .write, !busy, editor.isEditable, Tracking.changes(in: editor.store).isEmpty else { return say("Finish the current edits before comparing.") }
+        let active = session, stamp = session.revision
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, other] in
+            let result = Diff.compareMarkup(mine, other)
+            DispatchQueue.main.async {
+                guard let self, self.session === active, self.mode == .write, active.revision == stamp,
+                      self.editor.isEditable, !self.busy else { return }
+                if result == mine { return self.say("No differences.") }
+                self.editor.replace(NSRange(location: 0, length: self.editor.store.length), markup: result, caret: 0)
+                self.say("Differences shown as tracked changes. Reject all to undo.")
+            }
+        }
     }
 
     /// Paste the version of a paragraph that someone sent you over it: only the differences become tracked changes.
@@ -150,31 +183,16 @@ extension AppController {
         applyRevision(sel, other)
     }
 
-    /// Another version of a part of the text. The part is found in the marked-up text with two marks at its ends, so that
-    /// a comment around it or in it stays as it is (as in the web editor).
     func applyRevision(_ r: NSRange, _ other: String) {
-        let a = "\u{E000}", b = "\u{E001}", copy = NSMutableAttributedString(attributedString: editor.store)
-        func mark(_ s: String, like i: Int) -> NSAttributedString {  // in the highlight of a comment, if the letter next to it is
-            NSAttributedString(string: s, attributes: copy.attribute(.thread, at: i, effectiveRange: nil).map { [.thread: $0] } ?? [:])
-        }
-        copy.insert(mark(b, like: NSMaxRange(r) - 1), at: NSMaxRange(r))
-        copy.insert(mark(a, like: r.location), at: r.location)
-        let raw = Format.serialize(copy, log: []) as NSString
-        let i = raw.range(of: a).location, j = raw.range(of: b).location
-        guard i != NSNotFound, j != NSNotFound, i < j else { return }
-        let mine = raw.substring(with: NSRange(location: i + 1, length: j - i - 1))
-        let other = mine.hasSuffix("\n") ? other : other.replacing(#"\n+$"#, with: "")
-        let result = Diff.compareMarkup(mine, other)
-        if result == mine { return say("No differences.") }
-        editor.replace(NSRange(location: 0, length: editor.store.length), markup: raw.substring(to: i) + result + raw.substring(from: j + 1), caret: r.location)
-        say("Edits shown as tracked changes.")
+        applyRevision(r, other, done: "Edits shown as tracked changes.", none: "No differences.")
     }
 
     // MARK: the file was moved or deleted: saving stops, your text stays here, and Save as… puts it in a new file
 
     func setMissing(_ on: Bool) {
-        guard on != missing else { return }
-        missing = on
+        guard on != session.missing else { return }
+        session.missing = on
+        updateFileStatus()
         if on {
             missingBanner.show("This file was moved or deleted. Your text is kept here.")
             say("File not found", loud: true)
@@ -192,14 +210,21 @@ extension AppController {
     }
 
     func save(as to: URL) {
-        guard let from = url else { return }
+        guard let from = url, mode == .write, !busy else { return }
         let text = Format.serialize(editor.store, log: log), sel = editor.selectedRange()
-        do { try Self.write(text, to: to) } catch { return say("Cannot save: \(error.localizedDescription)", loud: true) }
-        Store.move(from, to)  // the chat goes with the text
-        Store.setBaseline(text, to)
-        lastText = text  // nothing more for the old place
-        savedText = text
-        open(to)
+        do { try Store.write(text, to: to) } catch { return say("Cannot save: \(error.localizedDescription)", loud: true) }
+        do { try Store.transfer(from, to, move: false) }
+        catch { return say("Saved a copy. Cannot copy the history: \(error.localizedDescription)", loud: true) }
+        guard Store.setBaseline(text, to) else { return say("Saved a copy. Cannot save its review baseline.", loud: true) }
+        session.lastText = text  // nothing more for the old place
+        session.savedText = text
+        if to == from {
+            session.lastDate = Self.date(to)
+            setMissing(false)
+            setBaseline(text)
+            window.isDocumentEdited = false
+            updateFileStatus()
+        } else { open(to) }
         editor.setSelectedRange(NSRange(location: min(sel.location, editor.store.length), length: 0))
     }
 }

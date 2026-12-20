@@ -48,22 +48,45 @@ enum Store {
 
     static func baseline(_ url: URL) -> String? { try? String(contentsOf: file("baselines", url, "md"), encoding: .utf8) }
 
-    static func setBaseline(_ text: String, _ url: URL) {
+    @discardableResult
+    static func setBaseline(_ text: String, _ url: URL) -> Bool {
         let f = file("baselines", url, "md")
-        try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(text.utf8).write(to: f, options: .atomic)
+        do {
+            try FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: f, options: .atomic)
+            return true
+        } catch { return false }
     }
 
-    private static let kinds = [("baselines", "md"), ("chats", "json"), ("backups", "md")]
+    private static let kinds = [("baselines", "md"), ("chats", "json"), ("backups", "md"), ("reviews", "json"), ("history", "json")]
 
-    /// The file moved: what the app keeps for it goes with it.
-    static func move(_ from: URL, _ to: URL) {
-        for (kind, ext) in kinds {
-            let a = file(kind, from, ext), b = file(kind, to, ext)
-            guard FileManager.default.fileExists(atPath: a.path) else { continue }
-            try? FileManager.default.removeItem(at: b)
-            try? FileManager.default.moveItem(at: a, to: b)
+    static func hasRecovery(_ url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: file("history", url, "json").path) ||
+        FileManager.default.fileExists(atPath: file("backups", url, "md").path)
+    }
+
+    /// Copy metadata before removing anything from the original path.
+    static func transfer(_ from: URL, _ to: URL, move: Bool) throws {
+        let fm = FileManager.default
+        guard from.standardizedFileURL != to.standardizedFileURL else { return }
+        var history = try Checkpoint.list(to)
+        if let (text, date) = backup(to) {
+            history.append(Checkpoint(title: "Recovery before replacement", date: date, text: text))
         }
+        if !history.isEmpty {
+            history = try Checkpoint.list(from) + history
+            try saveJSON(history, at: file("history", to, "json"))
+        }
+        for (kind, ext) in kinds {
+            if kind == "history" && !history.isEmpty { continue }
+            let a = file(kind, from, ext), b = file(kind, to, ext)
+            if fm.fileExists(atPath: a.path) {
+                try Data(contentsOf: a).write(to: b, options: .atomic)
+            } else if fm.fileExists(atPath: b.path) {
+                try fm.removeItem(at: b)
+            }
+        }
+        if move { forget(from) }
     }
 
     /// A new file with the name of an old one: what the app kept for the old one goes.
@@ -74,6 +97,7 @@ enum Store {
 
 /// The review of changes that another app made: the old and the new words of each change. You accept or reject each one.
 final class ReviewController {
+    var author: String?
     var segs: [Diff.Seg]
     let current: String         // the file text that this review shows
     let log: [String]           // the log of the new text; a line goes only when its comment is in the text again
@@ -96,10 +120,19 @@ final class ReviewController {
 
     /// The file changed again during the review: a change that is still there (the same old and new words) keeps your decision.
     func keepDecisions(of old: ReviewController) {
-        var decided = old.segs.filter { $0.isChange && $0.d != nil }
-        for i in segs.indices where segs[i].isChange {
-            guard let k = decided.firstIndex(where: { $0.del == segs[i].del && $0.ins == segs[i].ins }) else { continue }
-            segs[i].d = decided.remove(at: k).d
+        var decided: [Int: Diff.Seg] = [:]
+        var offset = 0
+        for seg in old.segs {
+            if seg.d != nil { decided[offset] = seg }
+            offset += (seg.eq ?? seg.del).utf16.count
+        }
+        offset = 0
+        for i in segs.indices {
+            let seg = segs[i]
+            if seg.isChange, let previous = decided[offset], previous.del == seg.del, previous.ins == seg.ins {
+                segs[i].d = previous.d
+            }
+            offset += (seg.eq ?? seg.del).utf16.count
         }
     }
 
@@ -118,7 +151,7 @@ final class ReviewController {
     /// The words above the review: "Claude made 3 changes · resolved 1 comment · 2 undecided".
     var summary: String {
         let n = changeCount, left = undecided, resolved = keptLog().filter { !baseLog.contains($0) }.count
-        var s = "Claude made \(n) change\(n == 1 ? "" : "s")"
+        var s = (author.map { "\($0) made " } ?? "External edits · ") + "\(n) change\(n == 1 ? "" : "s")"
         if resolved > 0 { s += " · resolved \(resolved) comment\(resolved == 1 ? "" : "s")" }
         if left < n { s += " · \(left) undecided" }
         return s

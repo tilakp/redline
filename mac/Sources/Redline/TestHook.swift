@@ -105,9 +105,11 @@ final class TestHook {
             if r.location == NSNotFound { log += "not found: \(arg)\n" }
             else { editor.setSelectedRange(cmd == "select" ? r : NSRange(location: NSMaxRange(r), length: 0)) }
         case "wait": return Double(arg) ?? 1
-        case "write":
+        case "write", "writeThenReject":
             let p = arg.split(separator: " ", maxSplits: 1).map(String.init)
             try? (p.count > 1 ? p[1] : "").replacingOccurrences(of: "\\n", with: "\n").write(toFile: p[0], atomically: true, encoding: .utf8)
+            if cmd == "writeThenReject" { app.finishReview(.reject) } // before the next watcher tick
+        case "providers": log += "\(arg): \(app.aiProvider) / \(app.chatProvider)\n"
         case "dump": log += "\(arg): " + Format.serialize(editor.store, log: []).debugDescription + "\n"
         case "clip", "cliphtml":  // the test clipboard: plain text, or HTML (with its words as plain text); \n is a new line
             let t = arg.replacingOccurrences(of: "\\n", with: "\n")

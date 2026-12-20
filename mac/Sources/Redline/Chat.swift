@@ -28,10 +28,12 @@ struct Chat: Codable {
         (try? Data(contentsOf: Store.file("chats", url, "json"))).flatMap { try? JSONDecoder().decode(Chat.self, from: $0) } ?? Chat()
     }
 
-    func save(_ url: URL) {
-        let f = Store.file("chats", url, "json")
-        try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(self).write(to: f, options: .atomic)
+    @discardableResult
+    func save(_ url: URL) -> Bool {
+        do {
+            try Store.saveJSON(self, at: Store.file("chats", url, "json"))
+            return true
+        } catch { return false }
     }
 
     static func key(_ del: String, _ ins: String) -> String { del + "→" + ins }
@@ -131,7 +133,7 @@ enum Ask {
         var out: [(String, String)] = []
         for m in r.matches(in: body, range: NSRange(location: 0, length: ns.length)) {
             let quote = m.range(at: 1).location == NSNotFound ? "" : ns.substring(with: m.range(at: 1))
-            for c in Format.commentList(ns.substring(with: m.range(at: 2))) where c.range(of: "^claude:", options: [.regularExpression, .caseInsensitive]) != nil {
+            for c in Format.commentList(ns.substring(with: m.range(at: 2))) where c.range(of: "^(claude|codex|apple intelligence):", options: [.regularExpression, .caseInsensitive]) != nil {
                 out.append((quote, c))
             }
         }
@@ -149,6 +151,12 @@ enum Run {
     }
 
     /// The claude command; tests give a script of their own (REDLINE_CLAUDE).
+    static var codex: [String] {
+        let env = ProcessInfo.processInfo.environment
+        let tool = env["REDLINE_CODEX"].map { [$0] } ?? (env["REDLINE_TEST"] == nil ? ["/usr/bin/env", "codex"] : ["/usr/bin/false"])
+        return tool + ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "-"]
+    }
+
     static var claude: [String] { ProcessInfo.processInfo.environment["REDLINE_CLAUDE"].map { [$0] } ?? ["/usr/bin/env", "claude"] }
 
     /// A program that stops before it reads all of its input must not stop the app: the write gives an error, not SIGPIPE.
@@ -173,13 +181,17 @@ enum Run {
                 DispatchQueue.main.async { done(.failure(RunError(message: msg))) }
                 return
             }
-            if let input { try? inp.fileHandleForWriting.write(contentsOf: Data(input.utf8)) }
-            try? inp.fileHandleForWriting.close()
             // both pipes at the same time: a full stderr pipe must not stop the program
             var e = Data()
             let group = DispatchGroup()
             group.enter()
             DispatchQueue.global().async { e = err.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+            group.enter()
+            DispatchQueue.global().async {
+                if let input { try? inp.fileHandleForWriting.write(contentsOf: Data(input.utf8)) }
+                try? inp.fileHandleForWriting.close()
+                group.leave()
+            }
             var o = Data()
             if let line {
                 var rest = Data()
@@ -206,9 +218,24 @@ enum Run {
         return p
     }
 
-    /// git in the folder of the file; errors are ignored (the folder may not be a git repo).
-    static func git(_ args: [String], in dir: URL, then: @escaping () -> Void = {}) {
-        process(["/usr/bin/git"] + args, in: dir) { _ in then() }
+    /// No history is required outside a repository. Inside one, report a failed checkpoint.
+    static func checkpoint(_ url: URL, message: String, done: @escaping (String?) -> Void) {
+        let dir = url.deletingLastPathComponent(), name = url.lastPathComponent
+        let git = ["/usr/bin/git", "--literal-pathspecs"]
+        process(git + ["rev-parse", "--is-inside-work-tree"], in: dir) { result in
+            guard case .success = result else { return done(nil) }
+            process(git + ["status", "--porcelain", "--", name], in: dir) { status in
+                guard case .success(let changes) = status else { return done("Cannot check Git history.") }
+                guard !changes.isEmpty else { return done(nil) }
+                process(git + ["add", "--", name], in: dir) { added in
+                    guard case .success = added else { return done("Cannot stage this draft in Git.") }
+                    process(git + ["commit", "-qm", message, "--", name], in: dir) { committed in
+                        if case .failure(let error) = committed { done("Git checkpoint failed. " + Ask.short(error.message)) }
+                        else { done(nil) }
+                    }
+                }
+            }
+        }
     }
 }
 

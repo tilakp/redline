@@ -5,7 +5,7 @@ import FoundationModels
 
 /// Suggestions from a model: Claude (the default), Ollama on this Mac, or Apple Intelligence. The words are those of the web editor.
 enum AI {
-    static let names = ["apple": "Apple Intelligence", "ollama": "Ollama", "claude": "Claude"]
+    static let names = ["codex": "Codex", "apple": "Apple Intelligence", "ollama": "Ollama", "claude": "Claude"]
     static let claudeModels = [("sonnet", "Sonnet"), ("haiku", "Haiku"), ("opus", "Opus")]
 
     /// A task: Proofread, Tighten, or a writing style (a task with a name: you keep the new or the old text).
@@ -75,6 +75,18 @@ enum AI {
             at = e.end
         }
         return out + ns.substring(from: at)
+    }
+
+    static func checkedEdits(_ text: String, _ edits: [[String: String]]) -> String? {
+        var output = "", start = text.startIndex
+        for edit in edits {
+            guard let old = edit["old"], !old.isEmpty, let new = edit["new"],
+                  let range = text.range(of: old), range.lowerBound >= start,
+                  text[range.upperBound...].range(of: old) == nil else { return nil }
+            output += text[start..<range.lowerBound] + new
+            start = range.upperBound
+        }
+        return output + text[start...]
     }
 
     // MARK: the facts of a new text
@@ -173,6 +185,9 @@ final class AIRun {
     func ask(_ provider: String, model: String, system: String, prompt: String, in dir: URL,
              done: @escaping (Result<String, RunError>) -> Void) {
         switch provider {
+        case "codex":
+            process = Run.process(Run.codex, in: FileManager.default.temporaryDirectory,
+                                  input: system + "\n\n" + prompt, done: done)
         case "claude":
             // a lean call: no Claude Code prompt, tools, settings, CLAUDE.md or MCP servers (about 1,000 tokens, not 29,000)
             process = Run.process(Run.claude + ["-p", "--system-prompt", system, "--tools", "", "--strict-mcp-config", "--setting-sources", "",
@@ -190,7 +205,7 @@ final class AIRun {
     }
 
     func stop() {
-        process?.terminate()
+        if let process, process.isRunning { process.terminate() }
         task?.cancel()
         apple?.cancel()
     }

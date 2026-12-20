@@ -135,13 +135,14 @@ extension AppController {
 
     /// A line of a thread: "Claude" above Claude's comments. You can edit your lines and Claude's in place.
     private func lineViews(_ text: String, font: NSFont, editable: Bool, new: Bool = false) -> (label: NSView?, body: NSView) {
-        let claude = text.range(of: #"^claude:\s*"#, options: [.regularExpression, .caseInsensitive])
+        let claude = text.range(of: #"^(claude|codex|apple intelligence):\s*"#, options: [.regularExpression, .caseInsensitive])
+        let author = claude.map { String(text[$0].prefix(while: { $0 != ":" })) } ?? ""
         let body = claude.map { String(text[$0.upperBound...]) } ?? text
         var label: NSView?
         if claude != nil || new {
-            let l = Label(claude != nil ? (new ? "Claude · new" : "Claude") : "New", font: font, color: claude != nil ? Look.heading : Look.inserted, lines: 1)
+            let l = Label(claude != nil ? (new ? author + " · new" : author) : "New", font: font, color: claude != nil ? Look.heading : Look.inserted, lines: 1)
             if new, claude != nil {
-                let s = NSMutableAttributedString(string: "Claude", attributes: [.font: font, .foregroundColor: Look.heading])
+                let s = NSMutableAttributedString(string: author, attributes: [.font: font, .foregroundColor: Look.heading])
                 s.append(NSAttributedString(string: " · new", attributes: [.font: font, .foregroundColor: Look.inserted]))
                 l.attributedStringValue = s
             }
@@ -149,7 +150,7 @@ extension AppController {
         }
         guard editable else { return (label, Label(body, font: font, color: Look.text)) }
         let field = GrowingText(body, font: font)
-        field.claude = claude != nil
+        field.author = author
         field.placeholder = "Reply"
         field.textContainerInset = NSSize(width: 8, height: 2)
         return (label, field)
@@ -169,7 +170,7 @@ extension AppController {
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         acts.addArrangedSubview(spacer)
         if canAskClaude {
-            acts.addArrangedSubview(action("Ask Claude", "Claude does the work for this comment only") { [weak self] in self?.askComment(thread) })
+            acts.addArrangedSubview(action("Ask \(assistantName)", "\(assistantName) does the work for this comment only") { [weak self] in self?.askComment(thread) })
         }
         acts.addArrangedSubview(action("Reply", nil) { [weak self, weak item] in
             guard let self, let item else { return }
@@ -224,7 +225,7 @@ extension AppController {
             let fields = item.stack.arrangedSubviews.compactMap { $0.subviews.first as? GrowingText }
             let lines = fields.compactMap { f -> String? in
                 let t = f.string.trimmingCharacters(in: .whitespacesAndNewlines)
-                return t.isEmpty ? nil : (f.claude ? "Claude: " : "") + t
+                return t.isEmpty ? nil : f.prefixForAuthor + t
             }
             DispatchQueue.main.async {  // after the field has given up the keyboard
                 guard let a = self.editor.anchors().first(where: { $0.thread === thread }) else { return }

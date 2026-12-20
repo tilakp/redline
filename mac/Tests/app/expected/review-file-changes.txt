@@ -1,5 +1,5 @@
 s1: review | Claude made 3 changes | read-only | count: 10 words
 s2: review | Claude made 3 changes · 2 undecided | popup | read-only | count: 10 words
-s3: review | Claude made 3 changes · 2 undecided | read-only | count: 17 words
+s3: review | External edits · 3 changes · 2 undecided | read-only | count: 17 words
 c3: session s36 | you: Edit it | claude: Two changes and a reply. [3 changes to review] | note: Claude replied to a comment on “plan”: The May plan. {"Claude replied to the comment on “plan”: \"Claude: The May plan.\""}
 d3: "# Plan\n\nThe plan✱ is good. We meet on FridayMonday.\nP.S. A new line from the terminal.\n"

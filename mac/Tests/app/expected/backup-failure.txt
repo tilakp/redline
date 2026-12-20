@@ -1,0 +1,3 @@
+retained: "XOriginal.\n"
+external: "Revised.\n"
+rescued: "XOriginal.\n"

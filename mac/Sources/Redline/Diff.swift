@@ -68,13 +68,56 @@ enum Diff {
         return out.reversed()
     }
 
+    /// Bound the trace for long revisions. Keep each line break with its paragraph.
+    /// Token boundaries keep comment bodies intact. The final pass still joins split markup.
+    private static func paragraphOps(_ a: [String], _ b: [String]) -> [(Op, String)] {
+        guard max(a.count, b.count) > 3000 else { return myers(a, b) }
+        func ranges(_ tokens: [String]) -> [Range<Int>] {
+            var start = 0, result: [Range<Int>] = []
+            for i in tokens.indices where tokens[i].first?.isWhitespace == true && tokens[i].contains("\n") {
+                result.append(start..<(i + 1))
+                start = i + 1
+            }
+            if start < tokens.count { result.append(start..<tokens.count) }
+            return result
+        }
+        let x = ranges(a), y = ranges(b)
+        guard x.count > 1, y.count > 1 else { return myers(a, b) }
+        var ops: [(Op, String)] = []
+        func compare(_ left: Range<Int>, _ right: Range<Int>) {
+            let old = a[left], new = b[right]
+            if old.elementsEqual(new) { ops += old.map { (.same, $0) } }
+            else { ops += myers(Array(old), Array(new)) }
+        }
+        if x.count == y.count {
+            for (l, r) in zip(x, y) { compare(l, r) }
+        } else {
+            // Unchanged, unique paragraphs anchor insertions and removals.
+            var positions: [String: Int] = [:]
+            for (i, r) in y.enumerated() {
+                let key = b[r].joined()
+                positions[key] = positions[key] == nil ? i : -1
+            }
+            var l = 0, r = 0
+            for line in x {
+                guard let i = positions[a[line].joined()], i >= 0, y[i].lowerBound >= r else { continue }
+                compare(l..<line.lowerBound, r..<y[i].lowerBound)
+                compare(line, y[i])
+                l = line.upperBound
+                r = y[i].upperBound
+            }
+            compare(l..<a.count, r..<b.count)
+        }
+        return ops
+    }
+
     /// The changes from the old text to the new text, as groups of words.
     static func segments(_ old: String, _ new: String) -> [Seg] {
         let a = tokens(old), b = tokens(new)
         var s = 0, e = 0
         while s < a.count, s < b.count, a[s] == b[s] { s += 1 }
         while e < a.count - s, e < b.count - s, a[a.count - 1 - e] == b[b.count - 1 - e] { e += 1 }
-        let ops = a[..<s].map { (Op.same, $0) } + myers(Array(a[s..<(a.count - e)]), Array(b[s..<(b.count - e)])) + a[(a.count - e)...].map { (Op.same, $0) }
+        let ops = a[..<s].map { (Op.same, $0) } + paragraphOps(Array(a[s..<(a.count - e)]), Array(b[s..<(b.count - e)])) + a[(a.count - e)...].map { (Op.same, $0) }
         var out: [Seg] = []
         for (op, t) in ops {
             if op == .same {

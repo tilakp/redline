@@ -4,7 +4,10 @@ import AppKit
 /// A writing style shows the new text in place of the old text; you keep the new or the old text.
 /// Reader Check adds Claude's comments. The style sheet learns from the changes that you reject.
 extension AppController {
-    var aiProvider: String { defaults.string(forKey: "aiProvider") ?? "claude" }
+    var localOnly: Bool { defaults.bool(forKey: "localOnly") }
+    var chatProvider: String { localOnly ? "apple" : defaults.string(forKey: "chatProvider") == "codex" ? "codex" : "claude" }
+    var assistantName: String { AI.names[chatProvider] ?? "Claude" }
+    var aiProvider: String { localOnly ? "apple" : defaults.string(forKey: "aiProvider") ?? "claude" }
     var claudeModel: String { defaults.string(forKey: "claudeModel") ?? "sonnet" }
     var ollamaModel: String? { defaults.string(forKey: "ollamaModel") }
 
@@ -22,7 +25,10 @@ extension AppController {
     func aiSuggest(_ id: String, fallbackFrom: String? = nil, range given: NSRange? = nil) {
         guard let t = AI.kind(id) else { return }
         if (aiBusy && fallbackFrom == nil) || asking { return say("Still working. Press ⌘. to stop.") }
-        if fallbackFrom == nil { keepComment(); save() }  // before the text is read-only: a save then waits until the next change
+        if fallbackFrom == nil {
+            keepComment()
+            guard save() == .ready else { return }
+        }
         if url == nil || mode != .write { endAi(); return say("Finish the review first.") }
         var r = given ?? editor.selectedRange()
         var text = Format.finalText(editor.store.attributedSubstring(from: r))
@@ -53,6 +59,7 @@ extension AppController {
 
     /// When Claude fails: Ollama if it is running, otherwise Apple Intelligence.
     private func aiFallback(_ done: @escaping (String) -> Void) {
+        guard !localOnly else { return done("apple") }
         AIRun.ollamaModels { [weak self] models in
             guard let self, let models, !models.isEmpty else { return done("apple") }
             if !models.contains(self.ollamaModel ?? "") { self.defaults.set(models[0], forKey: "ollamaModel") }
@@ -62,7 +69,7 @@ extension AppController {
 
     private func runSuggest(_ id: String, _ t: AI.Kind, _ provider: String, _ r: NSRange, _ text: String, _ fallbackFrom: String?) {
         guard let url, let dir else { return endAi() }
-        let name = AI.names[provider] ?? provider, claude = provider == "claude", asList = claude && t.name == nil
+        let name = AI.names[provider] ?? provider, structured = provider == "claude" || provider == "codex", asList = structured && t.name == nil
         let chunks = t.name != nil ? [text] : AI.chunks(text, max: provider == "apple" ? 1500 : 12000)  // a new style needs the whole text
         let sheet = sheetRules(), run = AIRun()
         aiRun = run
@@ -70,7 +77,7 @@ extension AppController {
 
         func failed(_ message: String) {
             let why = String(message.trimmingCharacters(in: .whitespacesAndNewlines).replacing(#"\s+"#, with: " ").prefix(100))
-            if claude { return aiSuggest(id, fallbackFrom: why, range: r) }  // try a model on this Mac
+            if provider == "claude" { return aiSuggest(id, fallbackFrom: why, range: r) }  // try a model on this Mac
             endAi()
             say("\(name): \(why)", loud: true)
         }
@@ -85,7 +92,7 @@ extension AppController {
             if let style = t.name { return showRewrite(r, old: text, new: out, style: style, provider: provider, fallbackFrom: fallbackFrom) }
             applyRevision(r, out, done: fallbackFrom.map { "Claude failed (\($0)). Suggestions from \(name) shown as tracked changes." }
                           ?? "Suggestions from \(name) shown as tracked changes.", none: "No changes suggested.")
-            if fallbackFrom != nil || claude { noteAiRun(id, provider, fallbackFrom, text, out, edits) }
+            noteAiRun(id, provider, fallbackFrom, text, out, edits)
             editor.setSelectedRange(NSRange(location: r.location, length: 0))
         }
 
@@ -93,11 +100,11 @@ extension AppController {
             guard i < chunks.count else { return finish() }
             let c = chunks[i], body = c.trimmingCharacters(in: .whitespacesAndNewlines)
             if body.isEmpty { out += c; return step(i + 1) }
-            say("\(t.label) with \(name)…\(chunks.count > 1 ? " (\(i + 1) of \(chunks.count))" : "") ⌘. stops")
-            let no = claude ? chat.rejected.filter { c.contains($0.was) } : []
+            say("\(t.label) · \(name) · \(r.length == editor.store.length ? "draft" : "selection")…\(chunks.count > 1 ? " (\(i + 1) of \(chunks.count))" : "") ⌘. stops")
+            let no = structured ? chat.rejected.filter { c.contains($0.was) } : []
             let task = t.task + (no.isEmpty ? "" : "\nThe user rejected these changes before. Do not make them again:\n\(Ask.asEdits(no))")
-            let system = (t.name != nil ? AI.rewrite : claude ? AI.edits : AI.system) + sheet
-            run.ask(provider, model: claude ? claudeModel : ollamaModel ?? "", system: system, prompt: "\(task)\n\nText:\n\(body)", in: dir) { result in
+            let system = (t.name != nil ? AI.rewrite : structured ? AI.edits : AI.system) + sheet
+            run.ask(provider, model: structured ? claudeModel : ollamaModel ?? "", system: system, prompt: "\(task)\n\nText:\n\(body)", in: dir) { result in
                 if self.aiStopped { return finish() }
                 switch result {
                 case .failure(let e): failed(e.message)
@@ -126,7 +133,7 @@ extension AppController {
 
     /// The other text in place of the range, as tracked changes (keep: as plain text). Comments stay where their words stay.
     func applyRevision(_ r: NSRange, _ other: String, done: String, none: String, keep: Bool = false) {
-        let a = "\u{E000}", b = "\u{E001}"  // markers for the ends of the range
+        let a = UUID().uuidString, b = UUID().uuidString  // markers for the ends of the range
         let copy = NSMutableAttributedString(attributedString: editor.store)
         func marker(_ s: String, like i: Int) -> NSAttributedString {
             var attrs = i >= 0 && i < copy.length ? copy.attributes(at: i, effectiveRange: nil) : [:]
@@ -138,14 +145,15 @@ extension AppController {
         copy.insert(marker(a, like: r.location), at: r.location)
         let raw = Format.serialize(copy, log: []) as NSString
         let i = raw.range(of: a).location, j = raw.range(of: b).location
-        let mine = raw.substring(with: NSRange(location: i + 1, length: j - i - 1))
+        guard i != NSNotFound, j != NSNotFound, i + a.utf16.count <= j else { return }
+        let mine = raw.substring(with: NSRange(location: i + a.utf16.count, length: j - i - a.utf16.count))
         let other = mine.hasSuffix("\n") ? other : other.replacing(#"\n+$"#, with: "")
         var result = Diff.compareMarkup(mine, other)
         if keep {  // a comment on words that are gone stays, as a comment at that point
             result = result.replacing(#"\{\+\+([\s\S]*?)\+\+\}|\{--([\s\S]*?)--\}"#, with: "$1").replacing(#"\{====\}"#, with: "")
         }
         if result == mine { return say(none) }
-        let full = raw.substring(to: i) + result + raw.substring(from: j + 1)
+        let full = raw.substring(to: i) + result + raw.substring(from: j + b.utf16.count)
         editor.replaceAll(with: Format.parse(full).text)
         editor.setSelectedRange(NSRange(location: min(r.location, editor.store.length), length: 0))
         say(done)
@@ -197,7 +205,7 @@ extension AppController {
     }
 
     func showRewrite(_ r: NSRange, old: String, new: String, style: String, provider: String, fallbackFrom: String?) {
-        let note = fallbackFrom != nil || provider == "claude" ? "\(style) with \(modelName(provider, fallbackFrom))" : ""
+        let note = "\(style) with \(modelName(provider, fallbackFrom))"
         hidePopup()
         rewrite = Rewrite(range: r, old: old, new: new, style: style, note: note, saved: NSAttributedString(attributedString: editor.store),
                           caret: editor.selectedRange().location)
@@ -285,7 +293,7 @@ extension AppController {
     @objc func readerCheck(_ sender: Any?) {
         guard url != nil else { return }
         if mode != .write { return say("Finish the review first.") }
-        let d = Dialog(title: "Reader check", note: "Claude reads the text as this person and adds a maximum of four comments to your text.")
+        let d = Dialog(title: "Reader check", note: "\(assistantName) reads the entire draft as this person and adds a maximum of four comments to your text.")
         let who = NSTextField(string: chat.reader?.who ?? ""), goal = NSTextField(string: chat.reader?.goal ?? "")
         who.placeholderString = "My manager, who must approve the budget"
         goal.placeholderString = "Approval before Friday"
@@ -293,7 +301,7 @@ extension AppController {
             d.add(NSTextField(labelWithString: label))
             d.add(field)
         }
-        d.buttons(main: "Ask Claude") { [weak self] in
+        d.buttons(main: "Ask \(assistantName)") { [weak self] in
             self?.runReaderCheck(who: who.stringValue.trimmingCharacters(in: .whitespaces), goal: goal.stringValue.trimmingCharacters(in: .whitespaces))
         }
         dialog = d
@@ -305,7 +313,7 @@ extension AppController {
         if busy { return say("Claude is still working. Press ⌘. to stop.") }
         guard let dir, mode == .write else { return }
         keepComment()
-        save()
+        guard save() == .ready else { return }
         window.makeFirstResponder(editor)
         let text = Format.finalText(editor.store)
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return say("There is no text to read.") }
@@ -314,19 +322,19 @@ extension AppController {
         aiBusy = true
         aiStopped = false
         editor.isEditable = false
-        say("Claude reads the text… ⌘. stops")
+        say("\(assistantName) reads the text… ⌘. stops")
         let run = AIRun()
         aiRun = run
         let prompt = "Reader: \(who.isEmpty ? "a busy person who sees this subject for the first time" : who)\nWhat the writer wants: \(goal.isEmpty ? "not given; find it in the draft" : goal)\n\nDraft:\n\(text.trimmingCharacters(in: .whitespacesAndNewlines))"
-        run.ask("claude", model: claudeModel, system: AI.reader, prompt: prompt, in: dir) { [weak self] result in
+        run.ask(chatProvider, model: claudeModel, system: AI.reader, prompt: prompt, in: dir) { [weak self] result in
             guard let self else { return }
             self.endAi()
             if self.aiStopped { return self.say("Stopped.") }
             var notes: [[String: String]]
             switch result {
-            case .failure(let e): return self.say("Claude: " + Ask.short(e.message, 200), loud: true)
+            case .failure(let e): return self.say("\(self.assistantName): " + Ask.short(e.message, 200), loud: true)
             case .success(let reply):
-                guard let list = Ask.lastList(reply) else { return self.say("Claude: the reply was not readable", loud: true) }
+                guard let list = Ask.lastList(reply) else { return self.say("\(self.assistantName): the reply was not readable", loud: true) }
                 notes = list
             }
             guard self.mode == .write, Format.finalText(self.editor.store) == text else {
@@ -336,7 +344,7 @@ extension AppController {
             let n = notes.count, what = "Reader check\(who.isEmpty ? "" : " (\(Ask.short(who, 40)))"): \(n > 0 ? "\(n) comment\(n == 1 ? "" : "s")" : "no comments")."
             if n > 0 {
                 self.editor.undoManager?.beginUndoGrouping()
-                for x in notes { self.editor.addNote(x["quote"] ?? "", "Claude: " + (x["note"] ?? "")) }
+                for x in notes { self.editor.addNote(x["quote"] ?? "", "\(self.assistantName): " + (x["note"] ?? "")) }
                 self.editor.undoManager?.endUndoGrouping()
                 self.showSidebar(.comments)
             }
@@ -348,13 +356,15 @@ extension AppController {
     // MARK: settings
 
     @objc func openSettings(_ sender: Any?) {
-        let d = Dialog(title: "Settings", note: "Proofread (⌥⌘P), Tighten (⌥⌘T) and Writing Styles (⌥⌘S) use this model. The chat and Reader Check always use Claude.")
+        guard !busy else { return say("Stop the current request before changing models.") }
+        let d = Dialog(title: "Settings", note: "Proofread, Tighten and Writing Styles send the selection or the whole draft and your style rules.")
+        let codex = NSButton(radioButtonWithTitle: "Codex", target: nil, action: nil)
         let apple = NSButton(radioButtonWithTitle: "Apple Intelligence", target: nil, action: nil)
         let ollama = NSButton(radioButtonWithTitle: "Ollama", target: nil, action: nil)
         let claude = NSButton(radioButtonWithTitle: "Claude", target: nil, action: nil)
-        for b in [apple, ollama, claude] { b.target = self; b.action = #selector(radioClicked(_:)) }
-        let choice = ["apple": apple, "ollama": ollama, "claude": claude]
-        choice[aiProvider]?.state = .on
+        for b in [apple, ollama, claude, codex] { b.target = self; b.action = #selector(radioClicked(_:)) }
+        let choice = ["codex": codex, "apple": apple, "ollama": ollama, "claude": claude]
+        choice[defaults.string(forKey: "aiProvider") ?? "claude"]?.state = .on
         let appleState = Dialog.note(""), ollamaState = Dialog.note("checking…")
         let ollamaModels = NSPopUpButton(), claudeModels = NSPopUpButton()
         for (id, name) in AI.claudeModels { claudeModels.addItem(withTitle: name); claudeModels.lastItem?.representedObject = id }
@@ -365,22 +375,40 @@ extension AppController {
         d.add(row([ollama, ollamaModels, ollamaState]))
         d.add(row([claude, claudeModels, Dialog.note("about 1,000 tokens per paragraph")]))
         d.add(Dialog.note("If Claude fails (usage limit, sign-in, network), Redline uses Ollama if it is running, otherwise Apple Intelligence."))
+        d.add(row([codex, Dialog.note("Uses your Codex CLI model.")]))
+        let agent = NSPopUpButton()
+        agent.addItems(withTitles: ["Claude", "Codex"])
+        agent.selectItem(at: defaults.string(forKey: "chatProvider") == "codex" ? 1 : 0)
+        d.add(row([Dialog.note("Chat and Reader Check · whole draft"), agent]))
+        let local = NSButton(checkboxWithTitle: "Local only · Apple Intelligence for all requests", target: nil, action: nil)
+        local.state = localOnly ? .on : .off
+        d.add(local)
+        d.add(Dialog.note("Local only disables network models and automatic rule suggestions. If Apple Intelligence is unavailable, the request stops."))
         let status = AIRun.appleStatus
         appleState.stringValue = status == "available" ? "on this Mac" : "not available: \(status)"
-        AIRun.ollamaModels { [weak self] models in
-            guard let models else { return ollamaState.stringValue = "not running" }
-            ollamaModels.addItems(withTitles: models)
-            if let m = self?.ollamaModel, models.contains(m) { ollamaModels.selectItem(withTitle: m) }
-            ollamaModels.isHidden = models.isEmpty
-            ollamaState.stringValue = models.isEmpty ? "no models installed" : ""
+        if localOnly {
+            ollamaState.stringValue = "off in local mode"
+        } else {
+            AIRun.ollamaModels { [weak self] models in
+                guard let models else { return ollamaState.stringValue = "not running" }
+                ollamaModels.addItems(withTitles: models)
+                if let m = self?.ollamaModel, models.contains(m) { ollamaModels.selectItem(withTitle: m) }
+                ollamaModels.isHidden = models.isEmpty
+                ollamaState.stringValue = models.isEmpty ? "no models installed" : ""
+            }
         }
         d.buttons(main: "Save") { [weak self] in
             guard let self else { return }
             let provider = choice.first { $0.value.state == .on }?.key ?? "claude"
+            guard !self.busy else { return self.say("Finish the request before changing models.") }
+            self.defaults.set(local.state == .on, forKey: "localOnly")
+            self.defaults.set(agent.indexOfSelectedItem == 1 ? "codex" : "claude", forKey: "chatProvider")
+            if self.localOnly { self.learnRun?.stop() }
             self.defaults.set(provider, forKey: "aiProvider")
+            self.renderChat()
             if let m = ollamaModels.titleOfSelectedItem { self.defaults.set(m, forKey: "ollamaModel") }
             self.defaults.set(claudeModels.selectedItem?.representedObject as? String ?? "sonnet", forKey: "claudeModel")
-            self.say("AI suggestions use \(AI.names[provider] ?? provider).")
+            self.say("AI suggestions use \(self.modelName(self.aiProvider, nil)).")
         }
         dialog = d
         d.open(in: window)
@@ -412,15 +440,18 @@ extension AppController {
         if busy { return say("Claude is still working. Press ⌘. to stop.") }
         if mode != .write { return say("Finish the review first.") }
         guard let u = draftsFolder(ask: true)?.appendingPathComponent("style-sheet.md") else { return }
-        save()
-        if !FileManager.default.fileExists(atPath: u.path) { try? AI.sheetNew.write(to: u, atomically: true, encoding: .utf8) }
+        guard save() == .ready else { return }
+        if !FileManager.default.fileExists(atPath: u.path) {
+            do { try Data(AI.sheetNew.utf8).write(to: u, options: .withoutOverwriting) }
+            catch { return say(error.localizedDescription, loud: true) }
+        }
         open(u)
     }
 
     /// Claude suggests rules from the changes that you rejected one at a time; you add or skip each rule in the Claude tab.
     /// It runs in the background when you have decided on the last change.
     func learnRules() {
-        guard !learning, !learn.no.isEmpty, let dir = dir ?? draftsFolder(ask: false) else { return }
+        guard chatProvider == "claude", !learning, !learn.no.isEmpty, let dir = dir ?? draftsFolder(ask: false) else { return }
         learning = true
         let no = learn.no
         let sheet = ([sheetText()] + learn.rules.map { "- " + $0 }).filter { !$0.isEmpty }.joined(separator: "\n")
@@ -449,14 +480,21 @@ extension AppController {
         guard let u = draftsFolder(ask: true)?.appendingPathComponent("style-sheet.md") else { return }
         let isOpen = url == u
         if isOpen && mode != .write { return say("Finish the review first.") }
-        if isOpen { save() }
-        let raw = (try? String(contentsOf: u, encoding: .utf8)) ?? AI.sheetNew
+        if isOpen && save() != .ready { return }
+        let exists = FileManager.default.fileExists(atPath: u.path)
+        let raw: String
+        do { raw = exists ? try String(contentsOf: u, encoding: .utf8) : AI.sheetNew }
+        catch { return say(error.localizedDescription, loud: true) }
         let (body, log) = Format.splitLog(raw)
         let old = body.replacing(#"\s+$"#, with: "")
         let text = Format.joinLog(old + (old.range(of: #"(^|\n)- [^\n]*$"#, options: .regularExpression) != nil ? "\n" : "\n\n") + "- \(rule)\n", log)
-        // no review of this rule: you approved it already
-        if (isOpen ? baseline : Store.baseline(u)) == raw { if isOpen { setBaseline(text) } else { Store.setBaseline(text, u) } }
-        do { try text.write(to: u, atomically: true, encoding: .utf8) } catch { return say("Style sheet: \(error.localizedDescription)", loud: true) }
+        do {
+            if exists { try Store.replace(u, expecting: raw, with: text) }
+            else { try Data(text.utf8).write(to: u, options: .withoutOverwriting) }
+        } catch { return say("Style sheet: \(error.localizedDescription)", loud: true) }
+        if (isOpen ? session.baseline : Store.baseline(u)) == raw {
+            if isOpen { setBaseline(text) } else if !Store.setBaseline(text, u) { say("Cannot save the style sheet baseline.", loud: true) }
+        }
         if isOpen { checkDisk(force: true) }
         dropRule(rule)
         say("Added to your style sheet (Review menu).")

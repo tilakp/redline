@@ -298,7 +298,8 @@ final class Label: NSTextField {
 /// Return ends the editing (⇧Return makes a new line), as in the web editor.
 final class GrowingText: NSTextView {
     var placeholder = ""
-    var claude = false                          // a comment line of Claude's: it keeps its "Claude: " start
+    var author = ""
+    var prefixForAuthor: String { author.isEmpty ? "" : author + ": " }
     weak var thread: CommentThread?             // the thread of a comment line
     var done: (String) -> Void = { _ in }       // the editing ended
     var submit: ((String) -> Void)?             // Return, for a box that sends (the chat)

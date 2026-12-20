@@ -67,13 +67,17 @@ final class ChatView: NSView {
     }
 
     /// Draws the chat again. Without a new message, the list stays where you read.
-    func render(_ chat: Chat, rules: [String], working: Bool, steps: [String], seconds: Int, font: NSFont) {
+    private var agent = "Claude"
+    func render(_ chat: Chat, agent: String, rules: [String], working: Bool, steps: [String], seconds: Int, font: NSFont) {
+        self.agent = agent
+        hint.stringValue = "\(agent) · whole draft · Return sends"
+        input.placeholder = "Ask \(agent) to edit this file…"
         var views: [NSView] = chat.msgs.map { message($0, font) }
         if !rules.isEmpty { views.append(pad(ruleBox(rules, font))) }
         progress = nil
         if working {
-            let stop = Sidebar.smallButton("Stop", self, #selector(stop), tip: "Stop Claude (⌘.)")
-            let label = Label(Self.working(seconds), lines: 1)
+            let stop = Sidebar.smallButton("Stop", self, #selector(stop), tip: "Stop \(agent) (⌘.)")
+            let label = Label(self.working(seconds), lines: 1)
             let row = NSStackView(views: [label, stop])
             row.spacing = 6
             let lines = NSStackView()
@@ -90,7 +94,7 @@ final class ChatView: NSView {
             views.append(pad(box))
         }
         if views.isEmpty {
-            views.append(pad(Label("Ask Claude to edit this file, then follow up: Claude remembers the chat. Selected text goes with your request. You review each edit.")))
+            views.append(pad(Label("Ask \(agent) to edit this file. Selected text goes with your request. You review each edit.")))
         }
         let more = views.count != shown
         shown = views.count
@@ -103,7 +107,7 @@ final class ChatView: NSView {
     /// While Claude works: the seconds, and its steps so far (the last 8), each on one line.
     func setProgress(_ steps: [String], seconds: Int) {
         guard let (label, lines) = progress else { return }
-        label.stringValue = Self.working(seconds)
+        label.stringValue = self.working(seconds)
         guard steps.count != shownSteps else { return }
         let doc = list.documentView?.frame.height ?? 0, seen = list.contentView.bounds
         let atEnd = seen.maxY >= doc - 40  // you did not scroll up to read
@@ -121,7 +125,7 @@ final class ChatView: NSView {
         shownSteps = steps.count
     }
 
-    private static func working(_ seconds: Int) -> String { seconds < 1 ? "Claude is working…" : "Claude is working… \(seconds) s" }
+    private func working(_ seconds: Int) -> String { seconds < 1 ? "\(agent) is working…" : "\(agent) is working… \(seconds) s" }
 
     func scrollToEnd() {
         list.layoutSubtreeIfNeeded()
@@ -180,7 +184,7 @@ final class ChatView: NSView {
             let l = Label("")
             l.attributedStringValue = Look.markdown(m.text, font: font)
             add(Bubble(l))
-        case "claude":
+        case "claude", "codex", "apple":
             let l = Label("", font: font, color: Look.text)
             l.attributedStringValue = Look.markdown(m.text, font: font)
             add(l)

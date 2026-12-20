@@ -1,0 +1,2 @@
+copied: "North opens Friday. South opens Monday." | html: "<p>North opens Friday. South opens Monday.</p>"
+latest: "North opens Friday. South opens Friday. More.\n"

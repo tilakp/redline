@@ -1,0 +1,4 @@
+preview: "XThe {++new++} text.\n"
+retained: b.md
+unsaved: "LocalOther.\n"
+saved: "LocalOther.\n"

@@ -42,7 +42,7 @@ app() {
         echo "$SETTINGS" | tr ';' '\n' | while read -r k t v; do defaults write $ID.settings "$k" "$t" "$v"; done
     fi
     REDLINE_STORE=$W/store REDLINE_DEFAULTS=$ID.settings REDLINE_TEST=$steps REDLINE_TEST_OUT=$out \
-        REDLINE_CLAUDE=${CLAUDE:-$HERE/claude} FAKE_DIR=$W/fake "$APP/Contents/MacOS/Redline" > "$W/app-$runs.log" 2>&1 &
+        REDLINE_CODEX=$W/fake/codex REDLINE_CLAUDE=${CLAUDE:-$HERE/claude} FAKE_DIR=$W/fake "$APP/Contents/MacOS/Redline" > "$W/app-$runs.log" 2>&1 &
     pid=$!
     for i in $(seq 1 "${LIMIT:-60}"); do kill -0 $pid 2> /dev/null || break; sleep 0.5; done
     if kill -0 $pid 2> /dev/null; then echo "(the app did not end in time: stopped)"; kill $pid; fi

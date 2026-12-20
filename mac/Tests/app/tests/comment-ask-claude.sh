@@ -31,7 +31,7 @@ wait 0.3
 state s2
 press ✕ Reject
 wait 0.2
-press Done
+press Accept 1 remaining
 wait 0.5
 state s3
 file f1

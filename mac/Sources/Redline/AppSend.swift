@@ -3,22 +3,65 @@ import WebKit
 
 /// The text goes out: Copy for Email (⇧⌘C), Export HTML (⌘E), Print or Save as PDF (⌘P), and the check before you send.
 extension AppController {
+    @objc func finalPreview(_ sender: Any?) {
+        guard let url else { return }
+        let clean = cleanText().trimmingCharacters(in: .whitespacesAndNewlines)
+        let marked = mode == .review ? review?.result() ?? "" : Format.serialize(editor.store, log: [])
+        let body = Format.splitLog(marked).body
+        func count(_ re: NSRegularExpression, _ text: String) -> Int {
+            re.numberOfMatches(in: text, range: NSRange(location: 0, length: text.utf16.count))
+        }
+        let issues = [("comments", count(Format.comments, body)), ("tracked edits", count(Format.changes, body)),
+                      ("undecided edits", review?.undecided ?? 0), ("placeholders", count(Self.holes, clean))]
+            .compactMap { $0.1 > 0 ? "\($0.1) \($0.0)" : nil }
+        var note = issues.isEmpty ? "No open issues detected." : issues.joined(separator: " · ") + ". The preview includes proposed changes."
+        if let base = session.baseline, mode != .write {
+            let facts = AI.factDiff(Format.plain(Format.splitLog(base).body), clean)
+            let changed = facts.gone + facts.added
+            if !changed.isEmpty { note += "\nCheck names, numbers and links: " + changed.prefix(8).joined(separator: ", ") }
+        }
+        let d = Dialog(title: "Final preview", note: note, width: 560)
+        let preview = WordsBox(clean, placeholder: "", height: 320)
+        preview.text.isEditable = false
+        d.add(preview.scroll)
+        d.buttons(cancel: issues.isEmpty ? "Close" : "Review issues", main: issues.isEmpty ? "Copy" : "Copy anyway") { [weak self] in
+            guard let self, self.url == url, self.cleanText().trimmingCharacters(in: .whitespacesAndNewlines) == clean else {
+                self?.say("The draft changed. Open the preview again.")
+                return
+            }
+            self.copyClean(clean, part: nil)
+        }
+        if !issues.isEmpty {
+            d.onCancel = { [weak self] in
+                if self?.mode == .review { self?.nextUndecided(nil) }
+                else { self?.sendCheck(nil); self?.sendShow(nil) }
+            }
+        }
+        dialog = d
+        d.open(in: window)
+    }
+
     // MARK: copy for email: clean rich text (bold, links, lists and tables) without comments and Markdown marks
 
     @objc func copyForEmail(_ sender: Any?) {
         guard url != nil else { return }
         let sel = editor.selectedRange(), part = mode == .write && sel.length > 0
         let text = (part ? Format.finalText(editor.store.attributedSubstring(from: sel)) : cleanText()).trimmingCharacters(in: .whitespacesAndNewlines)
+        copyClean(text, part: part ? sel : nil)
+    }
+
+    private func copyClean(_ text: String, part: NSRange?) {
         board.clearContents()
         board.setString(Markdown.html(text), forType: .html)
         board.setString(text, forType: .string)
-        say(part ? "Selection copied as clean text" : "Copied as clean text, ready for an email")
-        sendCheck(part ? sel : nil)
+        say(part != nil ? "Selection copied as clean text" : "Copied as clean text, ready for an email")
+        sendCheck(part)
     }
 
-    /// The text as it reads, with no comments and no deleted text (in a review: the text of the file).
+    /// Use the same decisions for preview, counts, copy, HTML and PDF.
     func cleanText() -> String {
-        mode == .write ? Format.finalText(editor.store) : Format.plain(Format.splitLog(lastText ?? "").body)
+        if let review, mode == .review { return Format.plain(Format.splitLog(review.result()).body) }
+        return Format.finalText(editor.store)
     }
 
     // MARK: check before you send: open comments, undecided changes and empty places such as [date] or TBD in the text that went out
