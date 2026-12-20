@@ -198,6 +198,7 @@ extension AppController {
         Store.move(from, to)  // the chat goes with the text
         Store.setBaseline(text, to)
         lastText = text  // nothing more for the old place
+        savedText = text
         open(to)
         editor.setSelectedRange(NSRange(location: min(sel.location, editor.store.length), length: 0))
     }

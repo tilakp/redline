@@ -213,6 +213,8 @@ final class TestHook {
             let r = (editor.store.string as NSString).range(of: arg)
             if r.location == NSNotFound { log += "not found: \(arg)\n"; break }
             if cmd == "hover" { app.hoveredText(r.location) } else { app.clickedText(r.location) }
+        case "status":  // the message in the bottom bar
+            log += "\(arg): \(app.status.stringValue)\n"
         case "tab":  // tab comments / tab claude: the tab of the side bar
             app.showSidebar(arg == "claude" ? .claude : .comments)
         case "sideclick":  // sideclick [edge] <words>: a mouse click on the words in the side bar list, or (edge) on the free space

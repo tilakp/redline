@@ -22,6 +22,7 @@ extension AppController {
     func aiSuggest(_ id: String, fallbackFrom: String? = nil, range given: NSRange? = nil) {
         guard let t = AI.kind(id) else { return }
         if (aiBusy && fallbackFrom == nil) || asking { return say("Still working. Press ⌘. to stop.") }
+        if fallbackFrom == nil { keepComment(); save() }  // before the text is read-only: a save then waits until the next change
         if url == nil || mode != .write { endAi(); return say("Finish the review first.") }
         var r = given ?? editor.selectedRange()
         var text = Format.finalText(editor.store.attributedSubstring(from: r))
@@ -303,6 +304,8 @@ extension AppController {
     func runReaderCheck(who: String, goal: String) {
         if busy { return say("Claude is still working. Press ⌘. to stop.") }
         guard let dir, mode == .write else { return }
+        keepComment()
+        save()
         window.makeFirstResponder(editor)
         let text = Format.finalText(editor.store)
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return say("There is no text to read.") }

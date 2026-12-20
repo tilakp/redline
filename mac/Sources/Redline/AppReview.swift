@@ -30,6 +30,7 @@ extension AppController {
         log = doc.log
         editor.isEditable = true
         editor.load(doc.text)
+        savedText = Format.serialize(editor.store, log: log)  // the file can be in another form (line ends, blank lines)
         if let caret { editor.setSelectedRange(NSRange(location: min(caret, editor.store.length), length: 0)) }
         keepScroll(y)
         updateCounts()

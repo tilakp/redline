@@ -304,6 +304,7 @@ final class GrowingText: NSTextView {
     var submit: ((String) -> Void)?             // Return, for a box that sends (the chat)
     var cancel: (() -> Void)?                   // Escape
     var clicked: (() -> Void)?                  // a click that starts the editing
+    var refuse: () -> Bool = { false }          // true: the editing cannot start now
     var boxed = false                           // always a box, as the request box of the chat
     var minHeight: CGFloat = 0 { didSet { invalidateIntrinsicContentSize() } }
     var maxHeight: CGFloat = 10_000 { didSet { invalidateIntrinsicContentSize() } }
@@ -369,6 +370,7 @@ final class GrowingText: NSTextView {
     }
 
     override func becomeFirstResponder() -> Bool {
+        if refuse() { return false }
         let ok = super.becomeFirstResponder()
         if ok { editing = true }
         return ok

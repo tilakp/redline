@@ -92,7 +92,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var pendingReply: (String, String)?
     var reviewItems: [(ReviewThread, ItemView)] = []
     var banner: Banner!
-    private let name = AppController.label(), status = AppController.label()
+    private let name = AppController.label()
+    let status = AppController.label()  // the message in the bottom bar (the test hook reads it)
     let words = AppController.label()
     private var trackButton: NSButton!
     private var focusButton: NSButton!
@@ -104,6 +105,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private(set) var url: URL?
     var log: [String] = []
     var lastText: String?   // the file text, as this app last read or wrote it
+    var savedText: String?  // the same text in this app's own form (serialize): what you typed is what differs from it
     var lastDate: Date?
     private var saveTimer: Timer?
     private var watchTimer: Timer?
@@ -521,7 +523,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         saveTimer?.invalidate()
         guard let url, mode == .write, editor.isEditable, !missing else { return }
         let text = Format.serialize(editor.store, log: log)
-        guard text != lastText else { return }
+        guard text != savedText else { return }
         // never write over a change that another app (Claude, for example) made since this app read the file
         if let disk = try? String(contentsOf: url, encoding: .utf8), disk != lastText {
             lastText = disk
@@ -533,6 +535,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         do {
             try Self.write(text, to: url)
             lastText = text
+            savedText = text
             lastDate = Self.date(url)
             setBaseline(text)
             say("Saved")
@@ -614,7 +617,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         lastDate = d
         guard let text = try? String(contentsOf: url, encoding: .utf8), text != lastText else { return back ? save() : () }
         let mine = mode == .write ? Format.serialize(editor.store, log: log) : nil
-        let conflict = mine != nil && mine != lastText
+        let conflict = mine != nil && mine != savedText
         saveTimer?.invalidate()
         lastText = text
         show(text)

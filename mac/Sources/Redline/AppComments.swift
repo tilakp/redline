@@ -147,6 +147,7 @@ extension AppController {
         }
         acts.addArrangedSubview(action("Reply", nil) { [weak self, weak item] in
             guard let self, let item else { return }
+            guard !self.busy else { return self.say("Claude is still working. Press ⌘. to stop.") }
             let (_, field) = self.lineViews("", font: font, editable: true)
             self.wire(field as! GrowingText, item: item, thread: thread)
             let box = self.outdented(field)
@@ -187,6 +188,11 @@ extension AppController {
     private func wire(_ g: GrowingText, item: ItemView, thread: CommentThread) {
         g.thread = thread
         g.clicked = { [weak self] in self?.showInText(thread) }
+        g.refuse = { [weak self] in
+            guard let self, self.busy else { return false }
+            self.say("Claude is still working. Press ⌘. to stop.")
+            return true
+        }
         g.done = { [weak self, weak item] _ in
             guard let self, let item else { return }
             let fields = item.stack.arrangedSubviews.compactMap { $0.subviews.first as? GrowingText }
@@ -303,6 +309,7 @@ extension AppController {
     /// The box for a comment opens under the selected words (or at the caret, for a comment at a point).
     @objc func addComment(_ sender: Any?) {
         guard mode == .write, url != nil else { return say("Finish the review first.") }
+        guard !busy else { return say("Claude is still working. Press ⌘. to stop.") }
         keepComment()
         let sel = editor.selectedRange()
         if editor.anchors().contains(where: { NSIntersectionRange($0.range, sel).length > 0 || (sel.length == 0 && $0.pin && $0.range.location == sel.location) }) {
@@ -337,6 +344,7 @@ extension AppController {
         guard let box = commentBox else { return }
         let text = box.text.string.trimmingCharacters(in: .whitespacesAndNewlines)
         if ok, !text.isEmpty, mode != .write { return say("Finish the review first.") }  // the box stays open
+        if ok, !text.isEmpty, busy { return say("Claude is still working. Press ⌘. to stop.") }
         commentBox = nil
         box.text.done = { _ in }
         box.removeFromSuperview()
@@ -377,6 +385,7 @@ extension AppController {
 
     /// A resolved comment goes to the log at the end of the file, with what it was about. Undo brings it back.
     func resolve(_ thread: CommentThread) {
+        guard !busy else { return say("Claude is still working. Press ⌘. to stop.") }
         guard let a = editor.anchors().first(where: { $0.thread === thread }), let um = editor.undoManager else { return }
         let e = Format.Resolved(quote: editor.quote(a), thread: thread.comments, by: "you", date: Format.today())
         um.beginUndoGrouping()

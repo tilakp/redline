@@ -113,6 +113,11 @@ extension AppController {
     /// Claude does the work for one comment, from its button in the side bar.
     func askComment(_ thread: CommentThread) {
         if asking || busy { return say("Claude is still working. Press ⌘. to stop.") }
+        // a reply that you are writing goes into the thread first (its editing ends), so that Claude gets it
+        if let f = window.firstResponder as? GrowingText, f.isDescendant(of: sidebar) {
+            keepComment()
+            return DispatchQueue.main.async { [weak self] in self?.askComment(thread) }
+        }
         guard let a = editor.anchors().first(where: { $0.thread === thread }) else { return }
         showSidebar(.claude)  // your request, what Claude does and its answer show there
         let isClaude = { (c: String) in c.range(of: "^claude:", options: [.regularExpression, .caseInsensitive]) != nil }
